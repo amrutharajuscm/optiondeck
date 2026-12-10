@@ -453,6 +453,10 @@ function refreshChain() {
 }
 
 async function loadSpot() {
+  // For NIFTY/SENSEX use index spot; for CRUDE use nearest futures price
+  if (state.underlying === 'CRUDE') {
+    return loadCrudeSpot()
+  }
   const sec = INDEX_SECURITY[state.underlying]
   if (!sec) return null
   try {
@@ -464,8 +468,27 @@ async function loadSpot() {
     }
     return q?.ltp || null
   } catch {
-    // spot is optional; fall back to middle strikes
     $('spotLabel').textContent = $('spotLabel').textContent || `${state.underlying} spot unavailable`
+    return null
+  }
+}
+
+async function loadCrudeSpot() {
+  // Get nearest futures contract as spot proxy for CRUDE
+  try {
+    const meta = state.indexMeta.find(u => u.name === 'CRUDE')
+    if (!meta?.futures?.length) return null
+    // Use first (nearest) futures contract
+    const nearestFut = meta.futures[0]
+    const out = await api('/api/quotes', { method: 'POST', body: JSON.stringify({ segment: 'MCX_COMM', securityIds: [nearestFut.securityId] }) })
+    const q = out.quotes?.[nearestFut.securityId]
+    if (q?.ltp) {
+      state.spot['CRUDE'] = q.ltp
+      $('spotLabel').textContent = `CRUDE spot ~${q.ltp.toFixed(2)} (nearest fut)`
+    }
+    return q?.ltp || null
+  } catch {
+    $('spotLabel').textContent = 'CRUDE spot unavailable'
     return null
   }
 }
