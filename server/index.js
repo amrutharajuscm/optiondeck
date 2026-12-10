@@ -258,6 +258,22 @@ app.post('/api/accounts/check', async (req, res) => {
   res.json({ mode: dhan.getMode(), results })
 })
 
+app.post('/api/accounts/set-ip', async (req, res) => {
+  const { label, ip } = req.body || {}
+  if (!label) return res.status(400).json({ error: 'label is required' })
+  if (!ip) return res.status(400).json({ error: 'ip is required' })
+
+  const account = accountMap().get(label)
+  if (!account) return res.status(404).json({ error: `account "${label}" not found` })
+
+  try {
+    const result = await dhan.setIp(account, ip)
+    res.json({ ok: true, result })
+  } catch (err) {
+    res.status(502).json({ error: err.message, code: err.code })
+  }
+})
+
 app.post('/api/accounts/connect', async (req, res) => {
   const body = req.body || {}
   const label = String(body.label || '').trim()

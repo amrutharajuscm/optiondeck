@@ -39,6 +39,7 @@
             <button id="selectAll" class="ghost small-btn" type="button">Select all</button>
             <button id="selectNone" class="ghost small-btn" type="button">Clear</button>
             <button id="checkAccounts" class="ghost" type="button">Check selected</button>
+            <button id="setIpBtn" class="ghost" type="button">Set IP</button>
           </div>
         </div>
         <div id="accounts" class="accounts"></div>
@@ -62,6 +63,10 @@
             <label>
               <span>Qty multiplier</span>
               <input id="acctMultiplier" type="number" min="0.1" step="0.5" value="1" />
+            </label>
+            <label class="span-2">
+              <span>Whitelist IP (for live orders)</span>
+              <input id="acctIp" placeholder="auto-detected or enter manually" autocomplete="off" />
             </label>
             <div class="form-actions">
               <button id="checkConnection" class="ghost" type="button">Check connection</button>

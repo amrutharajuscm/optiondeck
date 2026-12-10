@@ -289,6 +289,31 @@ async function checkAccounts() {
   }
 }
 
+async function setIp() {
+  const button = $('setIpBtn')
+  const label = state.selected.size === 1 ? [...state.selected][0] : null
+  if (!label) {
+    alert('Select exactly one account to set IP')
+    return
+  }
+  const ip = prompt('Enter IP to whitelist (leave blank to auto-detect):', '')
+  if (ip === null) return // user cancelled
+  button.disabled = true
+  button.textContent = 'Setting IP…'
+  try {
+    const out = await api('/api/accounts/set-ip', {
+      method: 'POST',
+      body: JSON.stringify({ label, ip: ip.trim() }),
+    })
+    alert(out.result?.message || 'IP updated successfully')
+  } catch (err) {
+    alert(err.message)
+  } finally {
+    button.disabled = false
+    button.textContent = 'Set IP'
+  }
+}
+
 function currentUnderlying() {
   return state.indexMeta.find(u => u.name === state.underlying) || null
 }
@@ -967,6 +992,7 @@ $('refreshLog').addEventListener('click', refreshLog)
 $('refreshPositions').addEventListener('click', () => refreshPositions())
 $('autoPositions').addEventListener('change', () => { if ($('autoPositions').checked) refreshPositions() })
 $('checkAccounts').addEventListener('click', checkAccounts)
+$('setIpBtn').addEventListener('click', setIp)
 $('checkConnection').addEventListener('click', checkConnection)
 $('saveAccount').addEventListener('click', saveAccount)
 $('selectAll').addEventListener('click', () => selectAll(true))
