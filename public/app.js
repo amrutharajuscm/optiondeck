@@ -296,7 +296,7 @@ async function setIp() {
     alert('Select exactly one account to set IP')
     return
   }
-  const ip = prompt('Enter IP to whitelist (leave blank to auto-detect):', '')
+  const ip = prompt('Enter IP to whitelist (leave blank for current IP):', '')
   if (ip === null) return // user cancelled
   button.disabled = true
   button.textContent = 'Setting IP…'
@@ -305,9 +305,14 @@ async function setIp() {
       method: 'POST',
       body: JSON.stringify({ label, ip: ip.trim() }),
     })
-    alert(out.result?.message || 'IP updated successfully')
+    alert('IP updated successfully')
   } catch (err) {
-    alert(err.message)
+    // DH-905 is a known Dhan API issue - endpoint may not accept programmatic updates
+    if (err.code === 'DH-905') {
+      alert('Dhan API returned an error (DH-905). This endpoint may not support programmatic IP updates.\n\nPlease whitelist your IP manually:\n1. Log into Dhan Web → Profile → Access DhanHQ APIs → IP Setup\n2. Add your IP there\n3. Regenerate your access token after adding the IP')
+    } else {
+      alert(err.message)
+    }
   } finally {
     button.disabled = false
     button.textContent = 'Set IP'

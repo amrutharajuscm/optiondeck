@@ -270,7 +270,15 @@ app.post('/api/accounts/set-ip', async (req, res) => {
     const result = await dhan.setIp(account, ip)
     res.json({ ok: true, result })
   } catch (err) {
-    res.status(502).json({ error: err.message, code: err.code })
+    if (err.code === 'DH-905') {
+      res.status(502).json({
+        error: 'Dhan API error (DH-905): The setIP endpoint may not support programmatic updates. Please whitelist your IP manually in Dhan Web → Profile → Access DhanHQ APIs → IP Setup, then regenerate your access token.',
+        code: 'DH-905',
+        help: 'https://docs.dhanhq.co/api/v2/authentication/set-ip'
+      })
+    } else {
+      res.status(502).json({ error: err.message, code: err.code })
+    }
   }
 })
 
