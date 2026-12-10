@@ -427,3 +427,14 @@ details[open] > summary::before { content: '－ '; }
   font-weight: 700;
 }
 .login-card code { background: rgba(255,255,255,0.08); padding: 1px 5px; border-radius: 5px; }
+
+/* ---- token actions ---- */
+.token-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.token-actions .small-btn {
+  padding: 6px 10px;
+  font-size: 11px;
+}

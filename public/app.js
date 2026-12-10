@@ -213,6 +213,71 @@ async function saveAccount() {
   }
 }
 
+async function updateToken() {
+  const label = $('acctLabel').value.trim()
+  const token = $('acctToken').value.trim()
+  if (!label) return setFormStatus('Enter the account label first.', 'bad')
+  if (!token) return setFormStatus('Paste the new access token.', 'bad')
+  if (token.length < 20) return setFormStatus('Token looks too short.', 'bad')
+
+  const button = $('updateTokenBtn')
+  button.disabled = true
+  button.textContent = 'Updating…'
+  try {
+    const payload = { label, accessToken: token, clientId: $('acctClientId').value.trim() }
+    await api('/api/accounts', { method: 'POST', body: JSON.stringify(payload) })
+    $('acctToken').value = ''
+    await reloadConfig()
+    setFormStatus(`Token updated for "${label}".`, 'good')
+  } catch (err) {
+    setFormStatus(err.message, 'bad')
+  } finally {
+    button.disabled = false
+    button.textContent = 'Update Token'
+  }
+}
+
+async function checkToken() {
+  const label = $('acctLabel').value.trim()
+  const clientId = $('acctClientId').value.trim()
+  const token = $('acctToken').value.trim()
+  if (!label) return setFormStatus('Enter the account label first.', 'bad')
+  if (!clientId) return setFormStatus('Enter the Client ID.', 'bad')
+  if (!token) return setFormStatus('Paste the access token to check.', 'bad')
+
+  const button = $('checkTokenBtn')
+  button.disabled = true
+  button.textContent = 'Checking…'
+  setFormStatus('Checking token…', '')
+  try {
+    const out = await api('/api/accounts/connect', {
+      method: 'POST',
+      body: JSON.stringify({ label, clientId, accessToken: token }),
+    })
+    if (!out.ok) {
+      state.lastEnv = null
+      throw new Error(out.errors.join(' · '))
+    }
+    state.lastEnv = out.env
+    const name = out.profile?.name || out.profile?.clientId || 'connected'
+    const balance = out.funds?.available != null ? money(out.funds.available) : 'balance —'
+    const ip = out.ip?.ordersAllowed === true
+      ? 'IP ok'
+      : out.ip?.ordersAllowed === false
+        ? 'IP blocked'
+        : (out.env === 'live' ? 'IP not verifiable here — check IP Setup in Dhan Web' : 'IP not whitelisted')
+    const expiry = out.tokenExpiry
+      ? new Date(out.tokenExpiry).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+      : 'unknown'
+    setFormStatus(`${out.env.toUpperCase()} · ${name} · ${balance} · ${ip} · token till ${expiry}`, 'good')
+  } catch (err) {
+    setFormStatus(err.message, 'bad')
+  } finally {
+    button.disabled = false
+    button.textContent = 'Check Token'
+  }
+}
+
 async function checkConnection() {
   const payload = {
     label: $('acctLabel').value.trim(),
@@ -999,6 +1064,8 @@ $('autoPositions').addEventListener('change', () => { if ($('autoPositions').che
 $('checkAccounts').addEventListener('click', checkAccounts)
 $('setIpBtn').addEventListener('click', setIp)
 $('checkConnection').addEventListener('click', checkConnection)
+$('updateTokenBtn').addEventListener('click', updateToken)
+$('checkTokenBtn').addEventListener('click', checkToken)
 $('saveAccount').addEventListener('click', saveAccount)
 $('selectAll').addEventListener('click', () => selectAll(true))
 $('selectNone').addEventListener('click', () => selectAll(false))
