@@ -587,11 +587,13 @@ button.danger {
 .preview-table .bad { color: var(--bad); }
 
 /* ---- quote bar ---- */
-.quote-bar { display: flex; align-items: center; gap: 12px; margin: 16px 0; padding: 12px 16px; background: rgba(255,255,255,0.03); border: 1px solid var(--line); border-radius: 10px; }
+.quote-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0; padding: 12px 16px; background: rgba(255,255,255,0.03); border: 1px solid var(--line); border-radius: 10px; flex-wrap: wrap; }
 .quote-status { font-weight: 600; font-size: 13px; }
 .quote-status.loading { color: var(--warn); }
 .quote-status.ok { color: var(--good); }
 .quote-status.error { color: var(--bad); }
+#spotLabel { flex: 1; text-align: center; min-width: 120px; }
+#refreshQuotes { flex-shrink: 0; white-space: nowrap; }
 
 /* ---- hint ---- */
 .hint { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
