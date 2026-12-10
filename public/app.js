@@ -686,6 +686,23 @@ function updateLotHint(lotSize) {
   const lots = Number($('lots').value) || 1
   const units = lots * lotSize
   $('lotHint').textContent = `${lots} lot${lots > 1 ? 's' : ''} = ${units} units`
+  renderLotQuick(lots)
+}
+
+function renderLotQuick(currentLots) {
+  const container = $('lotQuick')
+  if (!container) return
+  const presets = [1, 2, 5, 10, 20, 50]
+  container.innerHTML = presets.map(n =>
+    `<button type="button" class="lot-quick-btn${n === currentLots ? ' active' : ''}" data-lots="${n}">${n}</button>`
+  ).join('')
+  container.querySelectorAll('.lot-quick-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const n = Number(btn.dataset.lots)
+      $('lots').value = n
+      updateLotHint(state.currentLotSize)
+    })
+  })
 }
 
 /* ---------- live quotes ---------- */

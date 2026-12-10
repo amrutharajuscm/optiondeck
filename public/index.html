@@ -16,9 +16,9 @@
     <div class="wrap">
       <header class="topbar">
         <div>
-          <p class="eyebrow">Option Desk</p>
+          <p class="eyebrow">OptionDeck</p>
           <h1 id="welcomeTitle">Welcome</h1>
-          <p class="sub">Multi-account order preview — NIFTY, SENSEX &amp; CRUDE option chains</p>
+          <p class="sub">Multi-account order router — NIFTY, SENSEX &amp; CRUDE option chains</p>
         </div>
         <div class="mode-box">
           <div class="user-chip">
@@ -190,6 +190,7 @@
               <input id="lots" type="number" min="1" step="1" value="1" />
               <button id="lotPlus" class="lot-btn" type="button" aria-label="Increase lots">+</button>
             </div>
+            <div class="lot-quick" id="lotQuick"></div>
             <span class="lot-hint" id="lotHint">1 lot = — units</span>
           </label>
           <label id="priceWrap" hidden>
@@ -206,11 +207,12 @@
 
       <section class="panel">
         <div class="panel-head">
-          <h2>4 · Preview Order</h2>
-          <span class="muted small">Review payloads before sending — live mode requires manual confirmation.</span>
+          <h2>4 · Execute</h2>
+          <span class="muted small">Review payloads, then place the same order across all selected accounts.</span>
         </div>
         <div class="actions">
-          <button id="preview" type="button">Preview payloads</button>
+          <button id="preview" class="ghost" type="button">Preview payloads</button>
+          <button id="place" class="danger" type="button">Place orders</button>
         </div>
         <p class="hint" id="placeHint"></p>
       </section>

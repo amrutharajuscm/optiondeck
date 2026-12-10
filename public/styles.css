@@ -634,3 +634,33 @@ button.danger {
 .auth-tab:hover { color: var(--text); }
 .auth-tab.active { background: var(--panel-2); color: var(--accent); }
 
+
+/* ---- lot quick select ---- */
+.lot-quick {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.lot-quick-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.lot-quick-btn:hover {
+  background: rgba(56,189,248,0.12);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.lot-quick-btn.active {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  border-color: transparent;
+  color: #fff;
+}
+
