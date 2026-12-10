@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0b1220" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="OptionDeck" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <title>Dhan Multi-Account Order Router</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -16,6 +21,10 @@
           <p class="sub">Pick accounts, choose a NIFTY or SENSEX option, and fire the order into every selected account at once.</p>
         </div>
         <div class="mode-box">
+          <div class="user-chip">
+            <span id="userEmail" class="muted small"></span>
+            <button id="logoutBtn" class="ghost small-btn" type="button" hidden>Logout</button>
+          </div>
           <span id="modeBadge" class="badge">…</span>
           <span id="baseUrl" class="muted small"></span>
         </div>

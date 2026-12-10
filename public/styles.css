@@ -353,3 +353,28 @@ details[open] > summary::before { content: '－ '; }
 .mtm-total.down { color: #f87171; background: rgba(239,68,68,.12); }
 .auto-refresh { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
 .auto-refresh input { width:16px; height:16px; }
+
+/* ---- login page ---- */
+.login-body { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
+.login-wrap { width: 100%; max-width: 420px; }
+.login-card {
+  background: linear-gradient(180deg, rgba(255,255,255,0.04), transparent), var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 28px;
+}
+.login-card h1 { font-size: 26px; margin-bottom: 4px; }
+.login-card .sub { margin-bottom: 20px; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-form button {
+  margin-top: 6px;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #fff;
+  border: 0;
+  padding: 12px 16px;
+  font-weight: 700;
+}
+.login-card code { background: rgba(255,255,255,0.08); padding: 1px 5px; border-radius: 5px; }
+
+/* ---- signed-in user chip (dashboard header) ---- */
+.user-chip { display: flex; align-items: center; gap: 10px; }

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1220" />
+    <title>Sign in · Order Router</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body class="login-body">
+    <div class="login-wrap">
+      <div class="login-card">
+        <p class="eyebrow">OptionDeck · Local</p>
+        <h1 id="loginTitle">Sign in</h1>
+        <p class="sub" id="loginSub">Enter your email and password to open the order router.</p>
+
+        <form id="loginForm" class="login-form" autocomplete="on">
+          <label>
+            <span>Email</span>
+            <input id="email" type="email" required placeholder="you@example.com" autocomplete="username" />
+          </label>
+          <label>
+            <span>Password</span>
+            <input id="password" type="password" required minlength="8" placeholder="••••••••" autocomplete="current-password" />
+          </label>
+          <label id="confirmWrap" hidden>
+            <span>Confirm password</span>
+            <input id="confirm" type="password" minlength="8" placeholder="••••••••" autocomplete="new-password" />
+          </label>
+
+          <p id="loginError" class="hint bad" hidden></p>
+
+          <button id="submitBtn" type="submit">Sign in</button>
+        </form>
+
+        <p class="hint">Passwords are hashed (scrypt) and stored only on this machine in <code>users.json</code>. Sessions are signed HttpOnly cookies.</p>
+      </div>
+    </div>
+    <script src="/login.js"></script>
+  </body>
+</html>

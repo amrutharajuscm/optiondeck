@@ -4,6 +4,8 @@ A small Node.js app to place **one order into multiple selected Dhan accounts at
 
 ## Features
 
+- **Email + password login** — first run creates your login; scrypt-hashed passwords in `users.json`, signed HttpOnly session cookie, 8-failure login lockout.
+- **Installable PWA** — manifest + service worker; offline app shell, `/api` responses are never cached.
 - Select any subset of configured Dhan accounts with checkboxes.
 - NIFTY / SENSEX option chain with **live LTP** and **B / S buttons on every strike** — clicking one fills the order ticket with side, security ID, lot size and (for LIMIT) the LTP.
 - One order ticket: BUY/SELL, segment, product, order type, validity, security ID, quantity, price.
@@ -149,3 +151,21 @@ All selected accounts are called in one `Promise.all` with a shared payload (onl
 ## Compliance
 
 Each account holder must consent to this setup and generate their own API token. Operating another person's account or sharing credentials can violate Dhan's terms and SEBI norms around discretionary/copy trading. Keep it to your own accounts, or use a properly authorised arrangement.
+
+## Login
+
+- Open http://localhost:8790 — you are redirected to `/login.html`.
+- **First run:** the page shows "Create your login". Choose an email and a password (min 8 chars). This writes `users.json` (gitignored, scrypt hash + salt) and signs you in.
+- Later visits: sign in with the same email/password. Sessions are signed HttpOnly cookies, valid for `SESSION_TTL_HOURS` (default 168 = 7 days).
+- 8 wrong passwords from one IP locks that IP for 10 minutes.
+- All `/api/*` routes return `401` without a valid session (except `/api/health` and `/api/auth/*`). The dashboard redirects to the login page automatically.
+- Logout button is in the header. To reset the login completely, stop the server and delete `users.json`.
+- Optional env: `SESSION_SECRET` (fixed HMAC key). Without it a random key is generated once into `data/session-secret.key`, so sessions survive restarts.
+
+## PWA (installable)
+
+- `public/manifest.webmanifest`, `public/sw.js`, `public/icons/` provide the installable app.
+- Chrome/Edge: install icon in the address bar, or ⋮ → "Install app". Safari macOS: File → "Add to Dock". iPhone: Share → "Add to Home Screen".
+- The service worker caches only the static shell (HTML/CSS/JS/icons), network-first so updates flow through. **`/api` responses are never cached** — quotes, positions and orders always hit the server live.
+- After changing cached assets, bump `CACHE` in `public/sw.js` (e.g. `optiondeck-v2`) so clients pick up the new shell.
+- Installable PWAs need HTTPS or localhost; `http://localhost:8790` qualifies. On a LAN IP (`http://192.168.x.x`) the app still works but install/offline requires HTTPS.

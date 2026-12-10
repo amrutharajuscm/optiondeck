@@ -6,6 +6,7 @@ node_modules/
 .env.*
 !.env.example
 accounts.json
+users.json
 
 # runtime data
 data/

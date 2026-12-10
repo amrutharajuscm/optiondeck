@@ -5,6 +5,11 @@ import { loadAccounts, saveAccounts, publicAccounts } from './accounts.js'
 import * as dhan from './dhan.js'
 import { appendBatch, listBatches } from './store.js'
 import { searchInstruments, getIndexMeta, getIndexChain } from './instruments.js'
+import {
+  hasUsers, createUser, verifyUser, createSession, sessionFromRequest,
+  setSessionCookie, clearSessionCookie,
+  loginAllowed, recordLoginFailure, recordLoginSuccess, SESSION_TTL_HOURS,
+} from './auth.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -127,6 +132,58 @@ function requireAccounts(res) {
 }
 
 app.use(express.json({ limit: '1mb' }))
+
+// ---------------------------------------------------------------------------
+// Auth: email + password. First run exposes POST /api/auth/setup to create the
+// login; after that only /api/auth/login works. Sessions are signed HttpOnly
+// cookies; all other /api routes require them.
+// ---------------------------------------------------------------------------
+app.get('/api/auth/status', (_req, res) => {
+  res.json({ hasUsers: hasUsers(), sessionHours: SESSION_TTL_HOURS })
+})
+
+app.post('/api/auth/setup', (req, res) => {
+  if (hasUsers()) return res.status(403).json({ error: 'A login already exists — sign in instead' })
+  try {
+    const user = createUser(req.body?.email, req.body?.password)
+    setSessionCookie(res, createSession(user.email))
+    res.json({ ok: true, email: user.email })
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
+app.post('/api/auth/login', (req, res) => {
+  const gate = loginAllowed(req)
+  if (!gate.ok) {
+    return res.status(429).json({ error: `Too many failed attempts. Try again in ${Math.ceil(gate.retryAfterSec / 60)} min.` })
+  }
+  const user = verifyUser(req.body?.email, req.body?.password)
+  if (!user) {
+    recordLoginFailure(req)
+    return res.status(401).json({ error: 'Wrong email or password' })
+  }
+  recordLoginSuccess(req)
+  setSessionCookie(res, createSession(user.email))
+  res.json({ ok: true, email: user.email })
+})
+
+app.post('/api/auth/logout', (_req, res) => {
+  clearSessionCookie(res)
+  res.json({ ok: true })
+})
+
+// Everything below requires a signed session.
+app.use('/api', (req, res, next) => {
+  const session = sessionFromRequest(req)
+  if (!session) return res.status(401).json({ error: 'Not signed in' })
+  req.user = session
+  next()
+})
+
+app.get('/api/auth/me', (req, res) => {
+  res.json({ email: req.user.email })
+})
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, mode: dhan.getMode(), accounts: ACCOUNTS.length })
@@ -640,6 +697,15 @@ app.get('/api/instruments/index-chain', async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message })
   }
+})
+
+// Page-level gate: the dashboard needs a session; the login page is shown otherwise.
+app.use((req, res, next) => {
+  const page = req.path === '/' ? '/index.html' : req.path
+  const authed = Boolean(sessionFromRequest(req))
+  if (page === '/index.html' && !authed) return res.redirect('/login.html')
+  if (page === '/login.html' && authed) return res.redirect('/')
+  next()
 })
 
 app.use(express.static(path.join(__dirname, '../public')))

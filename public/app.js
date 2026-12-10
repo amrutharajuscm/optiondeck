@@ -26,6 +26,9 @@ async function api(path, options = {}) {
     err.code = json?.code || null
     err.status = res.status
     err.details = json?.errors || null
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      window.location.href = '/login.html'
+    }
     throw err
   }
   return json
@@ -59,7 +62,23 @@ function setFormStatus(text, kind = '') {
   el.className = `hint ${kind}`
 }
 
+async function loadUser() {
+  try {
+    const me = await api('/api/auth/me')
+    $('userEmail').textContent = me.email
+    $('logoutBtn').hidden = false
+  } catch {
+    // 401 → api() already sent us to the login page
+  }
+}
+
+$('logoutBtn').addEventListener('click', async () => {
+  try { await fetch('/api/auth/logout', { method: 'POST' }) } catch {}
+  window.location.href = '/login.html'
+})
+
 async function boot() {
+  loadUser()
   try {
     state.config = await api('/api/config')
   } catch (err) {
@@ -972,6 +991,13 @@ document.addEventListener('click', event => {
     hideManualResults()
   }
 })
+
+// PWA: offline shell only; /api responses are never cached by the service worker.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {})
+  })
+}
 
 syncPriceField()
 boot()
