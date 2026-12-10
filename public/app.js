@@ -66,7 +66,9 @@ function setFormStatus(text, kind = '') {
 async function loadUser() {
   try {
     const me = await api('/api/auth/me')
-    $('userEmail').textContent = me.email
+    const firstName = me.email.split('@')[0].split('.')[0]
+    $('userName').textContent = firstName.charAt(0).toUpperCase() + firstName.slice(1)
+    $('welcomeTitle').textContent = `Welcome, ${firstName.charAt(0).toUpperCase() + firstName.slice(1)}`
     $('logoutBtn').hidden = false
   } catch {
     // 401 → api() already sent us to the login page

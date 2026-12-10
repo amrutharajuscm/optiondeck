@@ -16,13 +16,13 @@
     <div class="wrap">
       <header class="topbar">
         <div>
-          <p class="eyebrow">Node.js · DhanHQ v2</p>
-          <h1>Multi-Account Order Router</h1>
-          <p class="sub">Pick accounts, choose a NIFTY or SENSEX option, and fire the order into every selected account at once.</p>
+          <p class="eyebrow">Option Desk</p>
+          <h1 id="welcomeTitle">Welcome</h1>
+          <p class="sub">Multi-account order preview — NIFTY, SENSEX &amp; CRUDE option chains</p>
         </div>
         <div class="mode-box">
           <div class="user-chip">
-            <span id="userEmail" class="muted small"></span>
+            <span id="userName" class="muted small"></span>
             <button id="logoutBtn" class="ghost small-btn" type="button" hidden>Logout</button>
           </div>
           <span id="modeBadge" class="badge">…</span>
@@ -206,12 +206,11 @@
 
       <section class="panel">
         <div class="panel-head">
-          <h2>4 · Execute</h2>
-          <span class="muted small">Same order, same moment, selected accounts only.</span>
+          <h2>4 · Preview Order</h2>
+          <span class="muted small">Review payloads before sending — live mode requires manual confirmation.</span>
         </div>
         <div class="actions">
-          <button id="preview" class="ghost" type="button">Preview payloads</button>
-          <button id="place" class="danger" type="button">Place orders</button>
+          <button id="preview" type="button">Preview payloads</button>
         </div>
         <p class="hint" id="placeHint"></p>
       </section>
