@@ -878,11 +878,6 @@ async function placeOrders() {
 
   if (!window.confirm(`Place this order?\n\n${summary}`)) return
 
-  if (state.config.mode === 'live') {
-    const typed = window.prompt('LIVE order — type PLACE to confirm.')
-    if ((typed || '').trim() !== 'PLACE') return
-  }
-
   const button = $('place')
   button.disabled = true
   button.textContent = 'Placing…'
