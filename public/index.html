@@ -90,6 +90,7 @@
         <div class="segmented" id="underlyingTabs">
           <button type="button" data-underlying="NIFTY" class="active">NIFTY</button>
           <button type="button" data-underlying="SENSEX">SENSEX</button>
+          <button type="button" data-underlying="CRUDE">CRUDE</button>
         </div>
 
         <div class="grid index-controls">
@@ -183,8 +184,13 @@
             <input id="securityId" inputmode="numeric" placeholder="pick above or type" />
           </label>
           <label>
-            <span>Quantity (lots × lot size)</span>
-            <input id="quantity" type="number" min="1" step="1" value="1" />
+            <span>Lots</span>
+            <div class="lot-input">
+              <button id="lotMinus" class="lot-btn" type="button" aria-label="Decrease lots">−</button>
+              <input id="lots" type="number" min="1" step="1" value="1" />
+              <button id="lotPlus" class="lot-btn" type="button" aria-label="Increase lots">+</button>
+            </div>
+            <span class="lot-hint" id="lotHint">1 lot = — units</span>
           </label>
           <label id="priceWrap" hidden>
             <span>Limit price</span>
@@ -195,7 +201,7 @@
             <input id="triggerPrice" type="number" min="0" step="0.05" />
           </label>
         </div>
-        <p class="hint">Pick <strong>B</strong> or <strong>S</strong> in the chain above to fill this ticket. Quantity is in units — use lots × the lot size shown in the chain (a single lot is filled in automatically).</p>
+        <p class="hint">Pick <strong>B</strong> or <strong>S</strong> in the chain above to fill this ticket. Enter number of lots — units are calculated automatically (lots × lot size).</p>
       </section>
 
       <section class="panel">

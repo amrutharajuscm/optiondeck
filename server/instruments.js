@@ -21,6 +21,7 @@ const SEGMENT_SUFFIX = {
 const INDEX_DEFS = {
   NIFTY: { exchange: 'NSE', exchangeSegment: 'NSE_FNO', prefix: 'NIFTY-' },
   SENSEX: { exchange: 'BSE', exchangeSegment: 'BSE_FNO', prefix: 'SENSEX-' },
+  CRUDE: { exchange: 'MCX', exchangeSegment: 'MCX_COMM', prefix: 'CRUDEOIL' },
 }
 
 function parseCsv(content) {
@@ -168,6 +169,10 @@ export async function getIndexMeta() {
     const expiries = new Map()
     const futures = []
 
+    // MCX uses OPTFUT/FUTCOM, NSE/BSE use OPTIDX/FUTIDX
+    const optInstrument = name === 'CRUDE' ? 'OPTFUT' : 'OPTIDX'
+    const futInstrument = name === 'CRUDE' ? 'FUTCOM' : 'FUTIDX'
+
     for (const row of rows) {
       if ((row[idx.SEM_EXM_EXCH_ID] || '').toUpperCase() !== def.exchange) continue
       const symbol = (row[idx.SEM_TRADING_SYMBOL] || '').toUpperCase()
@@ -176,11 +181,11 @@ export async function getIndexMeta() {
       const instrument = row[idx.SEM_INSTRUMENT_NAME] || ''
       const expiry = row[idx.SEM_EXPIRY_DATE] || ''
 
-      if (instrument === 'OPTIDX') {
+      if (instrument === optInstrument) {
         const entry = expiries.get(expiry) || { value: expiry, label: expiryLabel(expiry), options: 0 }
         entry.options += 1
         expiries.set(expiry, entry)
-      } else if (instrument === 'FUTIDX') {
+      } else if (instrument === futInstrument) {
         futures.push({
           securityId: row[idx.SEM_SMST_SECURITY_ID],
           symbol,
@@ -206,15 +211,18 @@ export async function getIndexMeta() {
 export async function getIndexChain(underlying, expiry) {
   const name = String(underlying || '').toUpperCase()
   const def = INDEX_DEFS[name]
-  if (!def) throw new Error('underlying must be NIFTY or SENSEX')
+  if (!def) throw new Error('underlying must be NIFTY, SENSEX or CRUDE')
   if (!expiry) throw new Error('expiry is required')
 
   const { idx, rows } = await readCsv()
   const strikes = new Map()
 
+  // MCX uses OPTFUT for commodity options, NSE/BSE use OPTIDX
+  const optionInstrument = name === 'CRUDE' ? 'OPTFUT' : 'OPTIDX'
+
   for (const row of rows) {
     if ((row[idx.SEM_EXM_EXCH_ID] || '').toUpperCase() !== def.exchange) continue
-    if ((row[idx.SEM_INSTRUMENT_NAME] || '') !== 'OPTIDX') continue
+    if ((row[idx.SEM_INSTRUMENT_NAME] || '') !== optionInstrument) continue
     if ((row[idx.SEM_EXPIRY_DATE] || '') !== expiry) continue
 
     const symbol = (row[idx.SEM_TRADING_SYMBOL] || '').toUpperCase()

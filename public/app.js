@@ -3,6 +3,7 @@ const state = {
   config: null, selected: new Set(), batch: null, indexMeta: [], underlying: 'NIFTY', chain: null, lastEnv: null,
   quotes: {}, quoteIds: [], quoteSegment: null, quoteError: null, quoteAt: null, quoteAccount: null, quoteTimer: null, quotePlanMissing: false,
   spot: {},
+  currentLotSize: 1,
 }
 let manualTimer = null
 
@@ -516,7 +517,7 @@ function priceCell(leg) {
     </td>`
 }
 
-const INDEX_SECURITY = { NIFTY: '13', SENSEX: '51' }
+const INDEX_SECURITY = { NIFTY: '13', SENSEX: '51', CRUDE: '16830' }
 
 function pickAroundAtm(strikes, spot) {
   if (!strikes.length) return []
@@ -634,13 +635,19 @@ function applyPick(pick, side) {
     $('price').value = quote.ltp.toFixed(2)
   }
 
-  const quantity = Number($('quantity').value)
-  if (pick.lotSize && (!quantity || quantity < pick.lotSize)) {
-    $('quantity').value = pick.lotSize
+  // Set lots to 1, calculate and show units
+  if (pick.lotSize) {
+    state.currentLotSize = pick.lotSize
+    $('lots').value = 1
+    updateLotHint(pick.lotSize)
+  } else {
+    state.currentLotSize = 1
+    $('lots').value = 1
+    $('lotHint').textContent = 'Lot size unknown'
   }
 
   const bits = [`Selected: ${side || ''} ${pick.label}`.replace(/\s+/g, ' '), `security ID ${pick.securityId}`]
-  if (pick.lotSize) bits.push(`1 lot = ${pick.lotSize}`)
+  if (pick.lotSize) bits.push(`1 lot = ${pick.lotSize} units`)
   if (quote) bits.push(`LTP ${quote.ltp.toFixed(2)}`)
   $('selectedInstrument').textContent = bits.join(' · ')
 
@@ -648,6 +655,12 @@ function applyPick(pick, side) {
   panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
   panel.classList.add('flash')
   setTimeout(() => panel.classList.remove('flash'), 1000)
+}
+
+function updateLotHint(lotSize) {
+  const lots = Number($('lots').value) || 1
+  const units = lots * lotSize
+  $('lotHint').textContent = `${lots} lot${lots > 1 ? 's' : ''} = ${units} units`
 }
 
 /* ---------- live quotes ---------- */
@@ -745,6 +758,8 @@ function syncPriceField() {
 
 function collect() {
   const orderType = $('orderType').value
+  const lots = Number($('lots').value) || 1
+  const quantity = lots * state.currentLotSize
   return {
     transactionType: $('transactionType').value,
     exchangeSegment: $('exchangeSegment').value,
@@ -752,7 +767,7 @@ function collect() {
     orderType,
     validity: $('validity').value,
     securityId: $('securityId').value.trim(),
-    quantity: Number($('quantity').value),
+    quantity,
     price: orderType === 'LIMIT' ? Number($('price').value) : 0,
     triggerPrice: $('triggerPrice').value === '' ? undefined : Number($('triggerPrice').value),
     accounts: [...state.selected],
@@ -1067,6 +1082,21 @@ $('checkConnection').addEventListener('click', checkConnection)
 $('updateTokenBtn').addEventListener('click', updateToken)
 $('checkTokenBtn').addEventListener('click', checkToken)
 $('saveAccount').addEventListener('click', saveAccount)
+$('lotPlus').addEventListener('click', () => {
+  const lots = Number($('lots').value) || 1
+  $('lots').value = lots + 1
+  updateLotHint(state.currentLotSize)
+})
+$('lotMinus').addEventListener('click', () => {
+  const lots = Number($('lots').value) || 1
+  if (lots > 1) {
+    $('lots').value = lots - 1
+    updateLotHint(state.currentLotSize)
+  }
+})
+$('lots').addEventListener('input', () => {
+  updateLotHint(state.currentLotSize)
+})
 $('selectAll').addEventListener('click', () => selectAll(true))
 $('selectNone').addEventListener('click', () => selectAll(false))
 $('refreshQuotes').addEventListener('click', () => {
