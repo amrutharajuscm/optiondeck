@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0b1220" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="OptionDeck" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <title>Sign in · Order Router</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -11,8 +16,13 @@
     <div class="login-wrap">
       <div class="login-card">
         <p class="eyebrow">OptionDeck · Local</p>
-        <h1 id="loginTitle">Sign in</h1>
-        <p class="sub" id="loginSub">Enter your email and password to open the order router.</p>
+        <h1 id="loginTitle">Welcome back</h1>
+        <p class="sub" id="loginSub">Sign in to access your multi-account order router.</p>
+
+        <div class="auth-tabs" role="tablist">
+          <button id="tabLogin" class="auth-tab active" role="tab" aria-selected="true" data-tab="login">Sign In</button>
+          <button id="tabSignup" class="auth-tab" role="tab" aria-selected="false" data-tab="signup">Sign Up</button>
+        </div>
 
         <form id="loginForm" class="login-form" autocomplete="on">
           <label>
@@ -33,7 +43,7 @@
           <button id="submitBtn" type="submit">Sign in</button>
         </form>
 
-        <p class="hint">Passwords are hashed (scrypt) and stored only on this machine in <code>users.json</code>. Sessions are signed HttpOnly cookies.</p>
+        <p class="hint" id="authHint">Passwords are hashed (scrypt) and stored only on this machine in SQLite. Sessions are signed HttpOnly cookies.</p>
       </div>
     </div>
     <script src="/login.js"></script>

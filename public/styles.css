@@ -378,3 +378,50 @@ details[open] > summary::before { content: '－ '; }
 
 /* ---- signed-in user chip (dashboard header) ---- */
 .user-chip { display: flex; align-items: center; gap: 10px; }
+
+/* ---- auth tabs ---- */
+.auth-tabs {
+  display: flex;
+  gap: 4px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px;
+  margin-bottom: 16px;
+}
+.auth-tab {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.auth-tab:hover { color: var(--text); }
+.auth-tab.active {
+  background: var(--panel-2);
+  color: var(--accent);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+}
+
+/* Update login card styles */
+.login-card {
+  background: linear-gradient(180deg, rgba(255,255,255,0.04), transparent), var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 28px;
+}
+.login-card h1 { font-size: 26px; margin-bottom: 4px; }
+.login-card .sub { margin-bottom: 20px; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-form button {
+  margin-top: 6px;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #fff;
+  border: 0;
+  padding: 12px 16px;
+  font-weight: 700;
+}
+.login-card code { background: rgba(255,255,255,0.08); padding: 1px 5px; border-radius: 5px; }

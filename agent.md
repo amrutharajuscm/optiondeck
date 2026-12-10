@@ -27,20 +27,24 @@ npm run dev          # same with --watch
 ```
 server/
   index.js        Express app: all /api routes, auth gate, validation, fan-out, quotes, positions
-  auth.js         email+password login: users.json (scrypt), signed HttpOnly session cookie, IP lockout
+  auth.js         email+password login: SQLite (better-sqlite3), scrypt, signed HttpOnly cookie, IP lockout
+  db.js           SQLite database layer for users (data/users.db)
   dhan.js         DhanHQ v2 client (env-aware base URL, orders, funds, profile, IP, positions, quotes)
   accounts.js     accounts.json load/save/mask; per-account env + quantityMultiplier
   instruments.js  Dhan scrip-master cache/search; NIFTY/SENSEX expiries, option chain, futures
   store.js        order log (batches) persistence
 public/
   index.html      single-page UI (accounts, chain, order ticket, positions/MTM)
-  login.html      sign-in / first-run "create your login" page (+ login.js)
+  login.html      sign-in / sign-up page with tabs (+ login.js)
   app.js          UI logic (no framework; polling, rendering, ticket fill); 401 → /login.html
   styles.css
   sw.js           PWA service worker: network-first static shell, /api never cached. Bump CACHE on shell changes.
   manifest.webmanifest + icons/   PWA install metadata (icon.svg, icon-192.png, icon-512.png)
 accounts.json     SECRETS — gitignored. Dhan clientId + accessToken per account.
-users.json        SECRETS — gitignored. Login email + scrypt password hash.
+users.db          SECRETS — gitignored. SQLite DB with scrypt password hashes.
+data/             gitignored. Cached api-scrip-master.csv (~28 MB) + users.db + session-secret.key
+.env.example      template for all env flags
+accounts.example.json
 data/             gitignored. Cached api-scrip-master.csv (~28 MB).
 .env.example      template for all env flags
 accounts.example.json
@@ -59,7 +63,7 @@ accounts.example.json
 
 ## API surface (server/index.js)
 
-- Auth: `GET /api/auth/status`, `POST /api/auth/setup` (first run only), `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
+- Auth: `GET /api/auth/status`, `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
 - Every other `/api/*` route requires the signed session cookie (401 otherwise). `/` and `/index.html` redirect to `/login.html` when signed out.
 - `GET  /api/health` — mode + account count (open)
 - `GET  /api/config` — mode, flags, masked accounts
@@ -104,9 +108,9 @@ accounts.example.json
 
 ## Current status / pending work
 
-- [x] Login (email + password) — DONE: `server/auth.js`, `public/login.html` + `login.js`,
-      first-run setup creates the single user, scrypt hashes in `users.json`,
-      signed HttpOnly cookie (`od_session`, TTL `SESSION_TTL_HOURS`, default 7d),
+- [x] Login (email + password) — DONE: `server/auth.js`, `server/db.js`, `public/login.html` + `login.js`,
+      SQLite database (`data/users.db`), **multi-user** sign up / sign in tabs,
+      scrypt hashes, signed HttpOnly cookie (`od_session`, TTL `SESSION_TTL_HOURS`, default 7d),
       8-failure/10-min IP lockout, all `/api/*` gated, header shows email + Logout.
       Session HMAC key: `SESSION_SECRET` env or generated `data/session-secret.key`.
 - [x] PWA — DONE: manifest + `sw.js` (network-first shell, `/api` never cached),

@@ -2,22 +2,18 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createUser, verifyUser, getUserById, getAllUsers } from './db.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..')
-
-const USERS_FILE = process.env.DHAN_USERS_FILE || path.join(ROOT, 'users.json')
 const SECRET_FILE = path.join(ROOT, 'data', 'session-secret.key')
+
 export const SESSION_TTL_HOURS = Math.max(1, Number(process.env.SESSION_TTL_HOURS || 24 * 7))
 export const SESSION_COOKIE = 'od_session'
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MIN_PASSWORD_LENGTH = 8
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-// ---------------------------------------------------------------------------
-// Session secret (HMAC key). env override, else generated once and persisted
-// in data/ (gitignored) so sessions survive server restarts.
-// ---------------------------------------------------------------------------
 function loadSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
     return process.env.SESSION_SECRET
@@ -31,71 +27,31 @@ function loadSecret() {
 
 const SECRET = loadSecret()
 
-// ---------------------------------------------------------------------------
-// Users: users.json (gitignored). Passwords stored as scrypt hash + salt.
-// ---------------------------------------------------------------------------
-function loadUsers() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'))
-    return Array.isArray(raw) ? raw : []
-  } catch {
-    return []
-  }
-}
-
-function saveUsers(users) {
-  const dir = path.dirname(USERS_FILE)
-  fs.mkdirSync(dir, { recursive: true })
-  const tmp = `${USERS_FILE}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(users, null, 2))
-  fs.renameSync(tmp, USERS_FILE)
-}
-
-const normalizeEmail = email => String(email || '').trim().toLowerCase()
-
-function hashPassword(password, salt, email) {
-  return crypto.scryptSync(String(password), `${salt}:${email}`, 64).toString('hex')
-}
-
 export function hasUsers() {
-  return loadUsers().length > 0
+  const users = getAllUsers()
+  return users.length > 0
 }
 
-export function createUser(email, password) {
+export function createUserAuth(email, password) {
   const clean = normalizeEmail(email)
   if (!EMAIL_RE.test(clean)) throw new Error('Enter a valid email address')
   if (String(password || '').length < MIN_PASSWORD_LENGTH) {
     throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
   }
-  const users = loadUsers()
-  if (users.length > 0) throw new Error('A login already exists — sign in instead')
-  if (users.some(user => user.email === clean)) throw new Error('That email is already registered')
-
-  const salt = crypto.randomBytes(16).toString('hex')
-  const user = {
-    email: clean,
-    salt,
-    hash: hashPassword(password, salt, clean),
-    createdAt: new Date().toISOString(),
-  }
-  users.push(user)
-  saveUsers(users)
-  return { email: clean }
+  return createUser(clean, password)
 }
 
-export function verifyUser(email, password) {
+export function verifyUserAuth(email, password) {
   const clean = normalizeEmail(email)
-  const user = loadUsers().find(entry => entry.email === clean)
-  if (!user || typeof user.hash !== 'string' || typeof user.salt !== 'string') return null
-  const candidate = Buffer.from(hashPassword(password, user.salt, clean), 'hex')
-  const stored = Buffer.from(user.hash, 'hex')
-  if (candidate.length !== stored.length || !crypto.timingSafeEqual(candidate, stored)) return null
-  return { email: user.email }
+  return verifyUser(clean, password)
 }
 
-// ---------------------------------------------------------------------------
-// Signed session token: v1.<base64url payload>.<hmac hex>
-// ---------------------------------------------------------------------------
+export function getUser(id) {
+  return getUserById(id)
+}
+
+const normalizeEmail = email => String(email || '').trim().toLowerCase()
+
 function sign(payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
   const sig = crypto.createHmac('sha256', SECRET).update(body).digest('hex')
@@ -145,9 +101,6 @@ export function clearSessionCookie(res) {
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`)
 }
 
-// ---------------------------------------------------------------------------
-// Brute-force guard: lock the source IP after too many failed logins.
-// ---------------------------------------------------------------------------
 const MAX_FAILURES = 8
 const LOCK_MS = 10 * 60 * 1000
 const failures = new Map()

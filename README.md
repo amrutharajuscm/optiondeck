@@ -4,7 +4,7 @@ A small Node.js app to place **one order into multiple selected Dhan accounts at
 
 ## Features
 
-- **Email + password login** — first run creates your login; scrypt-hashed passwords in `users.json`, signed HttpOnly session cookie, 8-failure login lockout.
+- **Email + password login** — SQLite database (`data/users.db`), scrypt-hashed passwords, signed HttpOnly session cookie, 8-failure/10-min IP lockout. Supports **multiple users** — sign up creates a new account, sign in for returning users.
 - **Installable PWA** — manifest + service worker; offline app shell, `/api` responses are never cached.
 - Select any subset of configured Dhan accounts with checkboxes.
 - NIFTY / SENSEX option chain with **live LTP** and **B / S buttons on every strike** — clicking one fills the order ticket with side, security ID, lot size and (for LIMIT) the LTP.
@@ -155,11 +155,12 @@ Each account holder must consent to this setup and generate their own API token.
 ## Login
 
 - Open http://localhost:8790 — you are redirected to `/login.html`.
-- **First run:** the page shows "Create your login". Choose an email and a password (min 8 chars). This writes `users.json` (gitignored, scrypt hash + salt) and signs you in.
-- Later visits: sign in with the same email/password. Sessions are signed HttpOnly cookies, valid for `SESSION_TTL_HOURS` (default 168 = 7 days).
+- **Sign Up** tab: create a new account (email + password, min 8 chars). Passwords are scrypt-hashed and stored in SQLite (`data/users.db`, gitignored).
+- **Sign In** tab: sign in with existing email/password.
+- Sessions are signed HttpOnly cookies (`od_session`), valid for `SESSION_TTL_HOURS` (default 168 = 7 days).
 - 8 wrong passwords from one IP locks that IP for 10 minutes.
 - All `/api/*` routes return `401` without a valid session (except `/api/health` and `/api/auth/*`). The dashboard redirects to the login page automatically.
-- Logout button is in the header. To reset the login completely, stop the server and delete `users.json`.
+- Logout button is in the header. To reset all users, stop the server and delete `data/users.db`.
 - Optional env: `SESSION_SECRET` (fixed HMAC key). Without it a random key is generated once into `data/session-secret.key`, so sessions survive restarts.
 
 ## PWA (installable)

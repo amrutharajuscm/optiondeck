@@ -6,7 +6,7 @@ import * as dhan from './dhan.js'
 import { appendBatch, listBatches } from './store.js'
 import { searchInstruments, getIndexMeta, getIndexChain } from './instruments.js'
 import {
-  hasUsers, createUser, verifyUser, createSession, sessionFromRequest,
+  hasUsers, createUserAuth, verifyUserAuth, createSession, sessionFromRequest,
   setSessionCookie, clearSessionCookie,
   loginAllowed, recordLoginFailure, recordLoginSuccess, SESSION_TTL_HOURS,
 } from './auth.js'
@@ -142,10 +142,9 @@ app.get('/api/auth/status', (_req, res) => {
   res.json({ hasUsers: hasUsers(), sessionHours: SESSION_TTL_HOURS })
 })
 
-app.post('/api/auth/setup', (req, res) => {
-  if (hasUsers()) return res.status(403).json({ error: 'A login already exists — sign in instead' })
+app.post('/api/auth/signup', (req, res) => {
   try {
-    const user = createUser(req.body?.email, req.body?.password)
+    const user = createUserAuth(req.body?.email, req.body?.password)
     setSessionCookie(res, createSession(user.email))
     res.json({ ok: true, email: user.email })
   } catch (err) {
@@ -158,7 +157,7 @@ app.post('/api/auth/login', (req, res) => {
   if (!gate.ok) {
     return res.status(429).json({ error: `Too many failed attempts. Try again in ${Math.ceil(gate.retryAfterSec / 60)} min.` })
   }
-  const user = verifyUser(req.body?.email, req.body?.password)
+  const user = verifyUserAuth(req.body?.email, req.body?.password)
   if (!user) {
     recordLoginFailure(req)
     return res.status(401).json({ error: 'Wrong email or password' })

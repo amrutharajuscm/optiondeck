@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id)
 
-let setupMode = false
+let mode = 'login' // 'login' | 'signup'
 
 async function post(path, body) {
   const res = await fetch(path, {
@@ -21,42 +21,61 @@ function showError(message) {
   el.hidden = !message
 }
 
-function enterSetupMode() {
-  setupMode = true
-  $('loginTitle').textContent = 'Create your login'
-  $('loginSub').textContent = 'First run — choose the email and password you will use to open the order router.'
-  $('confirmWrap').hidden = false
-  $('submitBtn').textContent = 'Create login'
-  $('password').setAttribute('autocomplete', 'new-password')
+function setMode(newMode) {
+  mode = newMode
+  const isLogin = mode === 'login'
+
+  $('tabLogin').classList.toggle('active', isLogin)
+  $('tabLogin').setAttribute('aria-selected', isLogin)
+  $('tabSignup').classList.toggle('active', !isLogin)
+  $('tabSignup').setAttribute('aria-selected', !isLogin)
+
+  $('confirmWrap').hidden = isLogin
+  $('submitBtn').textContent = isLogin ? 'Sign in' : 'Create account'
+  $('loginTitle').textContent = isLogin ? 'Welcome back' : 'Create your account'
+  $('loginSub').textContent = isLogin
+    ? 'Sign in to access your multi-account order router.'
+    : 'Create an account to access the order router.'
+  $('password').setAttribute('autocomplete', isLogin ? 'current-password' : 'new-password')
+  showError('')
 }
 
-async function boot() {
-  try {
-    const status = await (await fetch('/api/auth/status')).json()
-    if (status && status.hasUsers === false) enterSetupMode()
-  } catch {
-    showError('Cannot reach the server. Start it with npm start.')
-  }
-}
-
-$('loginForm').addEventListener('submit', async event => {
+async function handleSubmit(event) {
   event.preventDefault()
   showError('')
 
   const email = $('email').value.trim()
   const password = $('password').value
 
-  if (setupMode && password !== $('confirm').value) {
-    showError('Passwords do not match')
-    return
+  if (mode === 'signup') {
+    if (password !== $('confirm').value) {
+      showError('Passwords do not match')
+      return
+    }
   }
 
   try {
-    await post(setupMode ? '/api/auth/setup' : '/api/auth/login', { email, password })
+    await post(mode === 'login' ? '/api/auth/login' : '/api/auth/signup', { email, password })
     window.location.href = '/'
   } catch (err) {
     showError(err.message)
   }
-})
+}
+
+async function boot() {
+  try {
+    const status = await (await fetch('/api/auth/status')).json()
+    // If no users exist, default to signup mode
+    if (status && status.hasUsers === false) {
+      setMode('signup')
+    }
+  } catch {
+    showError('Cannot reach the server. Start it with npm start.')
+  }
+
+  $('tabLogin').addEventListener('click', () => setMode('login'))
+  $('tabSignup').addEventListener('click', () => setMode('signup'))
+  $('loginForm').addEventListener('submit', handleSubmit)
+}
 
 boot()
