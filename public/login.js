@@ -30,6 +30,7 @@ function setMode(newMode) {
   $('tabSignup').classList.toggle('active', !isLogin)
   $('tabSignup').setAttribute('aria-selected', !isLogin)
 
+  $('confirmWrap').hidden = isLogin
   $('submitBtn').textContent = isLogin ? 'Sign in' : 'Create account'
   $('loginTitle').textContent = isLogin ? 'Welcome back' : 'Create your account'
   $('loginSub').textContent = isLogin
@@ -45,6 +46,13 @@ async function handleSubmit(event) {
 
   const email = $('email').value.trim()
   const password = $('password').value
+
+  if (mode === 'signup') {
+    if (password !== $('confirm').value) {
+      showError('Passwords do not match')
+      return
+    }
+  }
 
   try {
     await post(mode === 'login' ? '/api/auth/login' : '/api/auth/signup', { email, password })
