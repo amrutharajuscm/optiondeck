@@ -1,0 +1,14 @@
+[
+  {
+    "label": "me",
+    "clientId": "1000000001",
+    "accessToken": "PASTE_YOUR_DHAN_ACCESS_TOKEN",
+    "quantityMultiplier": 1
+  },
+  {
+    "label": "friend",
+    "clientId": "1000000002",
+    "accessToken": "PASTE_FRIENDS_DHAN_ACCESS_TOKEN",
+    "quantityMultiplier": 1
+  }
+]

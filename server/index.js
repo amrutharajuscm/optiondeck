@@ -1,0 +1,663 @@
+import express from 'express'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadAccounts, saveAccounts, publicAccounts } from './accounts.js'
+import * as dhan from './dhan.js'
+import { appendBatch, listBatches } from './store.js'
+import { searchInstruments, getIndexMeta, getIndexChain } from './instruments.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const app = express()
+const PORT = Number(process.env.PORT || 8790)
+const HOST = process.env.HOST || '127.0.0.1'
+const MAX_QUANTITY = Number(process.env.MAX_QUANTITY || 100000)
+const STAGGER_MS = Math.max(0, Number(process.env.STAGGER_MS || 0))
+
+const TRANSACTION_TYPES = ['BUY', 'SELL']
+const SEGMENTS = ['NSE_EQ', 'NSE_FNO', 'BSE_EQ', 'BSE_FNO', 'MCX_COMM']
+const PRODUCTS = ['CNC', 'INTRADAY', 'MARGIN', 'MTF']
+const ORDER_TYPES = ['LIMIT', 'MARKET']
+const VALIDITIES = ['DAY', 'IOC']
+
+let ACCOUNTS = []
+let configError = null
+try {
+  ACCOUNTS = loadAccounts()
+} catch (err) {
+  configError = err.message
+}
+
+const accountMap = () => new Map(ACCOUNTS.map(account => [account.label, account]))
+
+function sanitizeCorrelation(value) {
+  return String(value).replace(/[^a-zA-Z0-9 _-]/g, '').slice(0, 30) || `mr-${Date.now()}`
+}
+
+function validate(body) {
+  const errors = []
+
+  const transactionType = String(body.transactionType || '').toUpperCase()
+  if (!TRANSACTION_TYPES.includes(transactionType)) errors.push('transactionType must be BUY or SELL')
+
+  const exchangeSegment = String(body.exchangeSegment || 'NSE_EQ').toUpperCase()
+  if (!SEGMENTS.includes(exchangeSegment)) errors.push('unsupported exchangeSegment')
+
+  const productType = String(body.productType || 'CNC').toUpperCase()
+  if (!PRODUCTS.includes(productType)) errors.push('unsupported productType')
+
+  const orderType = String(body.orderType || 'MARKET').toUpperCase()
+  if (!ORDER_TYPES.includes(orderType)) errors.push('orderType must be LIMIT or MARKET')
+
+  const validity = String(body.validity || 'DAY').toUpperCase()
+  if (!VALIDITIES.includes(validity)) errors.push('validity must be DAY or IOC')
+
+  const securityId = String(body.securityId || '').trim()
+  if (!/^\d+$/.test(securityId)) errors.push('securityId must be numeric')
+
+  const quantity = Number(body.quantity)
+  if (!Number.isInteger(quantity) || quantity < 1) errors.push('quantity must be a positive integer')
+  else if (quantity > MAX_QUANTITY) errors.push(`quantity exceeds MAX_QUANTITY (${MAX_QUANTITY})`)
+
+  let price = 0
+  if (orderType === 'LIMIT') {
+    price = Number(body.price)
+    if (!(price > 0)) errors.push('price must be > 0 for LIMIT orders')
+  }
+
+  let triggerPrice
+  if (body.triggerPrice !== undefined && body.triggerPrice !== null && body.triggerPrice !== '') {
+    triggerPrice = Number(body.triggerPrice)
+    if (!(triggerPrice > 0)) errors.push('triggerPrice must be > 0 when provided')
+  }
+
+  const accounts = Array.isArray(body.accounts)
+    ? [...new Set(body.accounts.map(String).map(v => v.trim()).filter(Boolean))]
+    : []
+  if (accounts.length === 0) errors.push('select at least one account')
+  const known = accountMap()
+  const unknown = accounts.filter(label => !known.has(label))
+  if (unknown.length) errors.push(`unknown account(s): ${unknown.join(', ')}`)
+
+  return {
+    errors,
+    order: {
+      transactionType,
+      exchangeSegment,
+      productType,
+      orderType,
+      validity,
+      securityId,
+      quantity,
+      price,
+      triggerPrice,
+      accounts,
+    },
+  }
+}
+
+function buildPrepared(order, batchId) {
+  const known = accountMap()
+  return order.accounts.map(label => {
+    const account = known.get(label)
+    const payload = dhan.buildOrderPayload(account, {
+      ...order,
+      correlationId: sanitizeCorrelation(`${batchId}-${label}`),
+    })
+    return { label, env: dhan.accountEnv(account), payload }
+  })
+}
+
+function tokenExpiry(accessToken) {
+  const part = String(accessToken || '').split('.')[1]
+  if (!part) return null
+  try {
+    const payload = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))
+    return payload.exp ? new Date(payload.exp * 1000).toISOString() : null
+  } catch {
+    return null
+  }
+}
+
+function requireAccounts(res) {
+  if (configError) {
+    res.status(500).json({ error: configError })
+    return false
+  }
+  return true
+}
+
+app.use(express.json({ limit: '1mb' }))
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, mode: dhan.getMode(), accounts: ACCOUNTS.length })
+})
+
+app.get('/api/config', (_req, res) => {
+  res.json({
+    mode: dhan.getMode(),
+    baseUrl: dhan.baseUrl(),
+    livePlacementAllowed: dhan.livePlacementAllowed(),
+    dryRun: dhan.dryRun(),
+    maxQuantity: MAX_QUANTITY,
+    staggerMs: STAGGER_MS,
+    accounts: publicAccounts(ACCOUNTS),
+    configError,
+  })
+})
+
+async function checkOne(account) {
+  const out = { label: account.label, clientIdMasked: `••••${account.clientId.slice(-4)}`, errors: [] }
+
+  try {
+    const profile = await dhan.getProfile(account)
+    out.profile = {
+      clientId: profile?.dhanClientId || account.clientId,
+      name: profile?.dhanClientName || profile?.clientName || profile?.name || null,
+      tokenValidity: profile?.tokenValidity || profile?.expireTime || null,
+      activeSegments: profile?.activeSegment || profile?.activeSegments || null,
+    }
+  } catch (err) {
+    out.errors.push(`profile: ${err.message}`)
+  }
+
+  try {
+    const funds = await dhan.getFundLimits(account)
+    out.funds = {
+      available: funds?.availabelBalance ?? funds?.availableBalance ?? null,
+      withdrawable: funds?.withdrawableBalance ?? null,
+    }
+  } catch (err) {
+    out.errors.push(`funds: ${err.message}`)
+  }
+
+  try {
+    const ip = await dhan.getIpStatus(account)
+    out.ip = {
+      detectedIP: ip?.detectedIP || null,
+      ipMatchStatus: ip?.ipMatchStatus || null,
+      ordersAllowed: typeof ip?.ordersAllowed === 'boolean' ? ip.ordersAllowed : null,
+      note: ip?.message || null,
+    }
+  } catch (err) {
+    out.errors.push(`ip: ${err.message}`)
+  }
+
+  out.ok = out.errors.length === 0
+  return out
+}
+
+app.post('/api/accounts/check', async (req, res) => {
+  const requested = Array.isArray(req.body?.accounts) ? req.body.accounts.map(String) : []
+  const labels = requested.length ? requested : ACCOUNTS.map(a => a.label)
+  const known = accountMap()
+
+  const results = await Promise.all(
+    labels.map(async label => {
+      const account = known.get(label)
+      if (!account) return { label, ok: false, errors: ['unknown account'] }
+      return checkOne(account)
+    })
+  )
+
+  res.json({ mode: dhan.getMode(), results })
+})
+
+app.post('/api/accounts/connect', async (req, res) => {
+  const body = req.body || {}
+  const label = String(body.label || '').trim()
+  const existing = label ? accountMap().get(label) : null
+  const clientId = String(body.clientId || existing?.clientId || '').trim()
+  const accessToken = String(body.accessToken || '').trim() || existing?.accessToken || ''
+
+  if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Client ID must be numeric' })
+  if (accessToken.length < 20) return res.status(400).json({ error: 'Paste the access token to check the connection' })
+
+  const account = { label: label || 'check', clientId, accessToken, quantityMultiplier: 1 }
+
+  // Try the requested/stored environment first, then the other one.
+  const first = String(body.env || existing?.env || dhan.getMode()).toLowerCase() === 'live' ? 'live' : 'sandbox'
+  const envs = [first, first === 'live' ? 'sandbox' : 'live']
+
+  const attempted = []
+  let last = null
+  for (const env of envs) {
+    last = await checkOne({ ...account, env })
+    attempted.push({ env, ok: last.ok, errors: last.errors })
+    if (last.ok) {
+      return res.json({ ...last, env, tokenExpiry: tokenExpiry(accessToken), attempted })
+    }
+  }
+
+  res.json({
+    ...last,
+    ok: false,
+    env: null,
+    tokenExpiry: tokenExpiry(accessToken),
+    attempted,
+    errors: [
+      `Token rejected by both LIVE and SANDBOX.`,
+      ...attempted.map(a => `${a.env.toUpperCase()}: ${a.errors.join(' | ')}`),
+    ],
+  })
+})
+
+app.post('/api/accounts', async (req, res) => {
+  const body = req.body || {}
+  const label = String(body.label || '').trim()
+  if (!label) return res.status(400).json({ error: 'label is required' })
+
+  const existing = ACCOUNTS.find(account => account.label === label)
+  const clientId = String(body.clientId || existing?.clientId || '').trim()
+  const accessToken = String(body.accessToken || '').trim() || existing?.accessToken || ''
+  const quantityMultiplier = Number(body.quantityMultiplier ?? existing?.quantityMultiplier ?? 1)
+
+  if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Client ID must be numeric' })
+  if (accessToken.length < 20) return res.status(400).json({ error: 'Paste the Dhan access token' })
+
+  let env = String(body.env || existing?.env || '').toLowerCase()
+  if (env !== 'live' && env !== 'sandbox') {
+    // Auto-detect which environment accepts this token before saving.
+    const probe = { label, clientId, accessToken, quantityMultiplier: 1 }
+    const first = dhan.getMode()
+    const detected = []
+    for (const candidate of [first, first === 'live' ? 'sandbox' : 'live']) {
+      const result = await checkOne({ ...probe, env: candidate })
+      detected.push({ env: candidate, ok: result.ok })
+      if (result.ok) {
+        env = candidate
+        break
+      }
+    }
+    if (!env) {
+      env = first
+    }
+  }
+
+  const next = [...ACCOUNTS.filter(account => account.label !== label), {
+    label,
+    clientId,
+    accessToken,
+    quantityMultiplier: Number.isFinite(quantityMultiplier) && quantityMultiplier > 0 ? quantityMultiplier : 1,
+    env,
+  }]
+
+  try {
+    ACCOUNTS = saveAccounts(next)
+    configError = null
+    res.json({ ok: true, accounts: publicAccounts(ACCOUNTS) })
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
+app.delete('/api/accounts/:label', (req, res) => {
+  const label = decodeURIComponent(req.params.label)
+  if (!ACCOUNTS.some(account => account.label === label)) {
+    return res.status(404).json({ error: `account "${label}" not found` })
+  }
+  try {
+    ACCOUNTS = saveAccounts(ACCOUNTS.filter(account => account.label !== label))
+    configError = null
+    res.json({ ok: true, accounts: publicAccounts(ACCOUNTS) })
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
+app.post('/api/orders/preview', (req, res) => {
+  if (!requireAccounts(res)) return
+  const { errors, order } = validate(req.body || {})
+  if (errors.length) return res.status(400).json({ error: errors.join(' · ') })
+
+  const batchId = `mr-${Date.now().toString(36)}`
+  res.json({
+    id: batchId,
+    mode: dhan.getMode(),
+    dryRun: dhan.dryRun(),
+    order,
+    orders: buildPrepared(order, batchId),
+  })
+})
+
+async function placeOne({ label, payload }) {
+  const started = performance.now()
+  try {
+    const response = await dhan.placeOrder(accountMap().get(label), payload)
+    return {
+      label,
+      ok: true,
+      orderId: response?.orderId ?? null,
+      orderStatus: response?.orderStatus ?? null,
+      latencyMs: Math.round(performance.now() - started),
+      payload,
+    }
+  } catch (err) {
+    return {
+      label,
+      ok: false,
+      error: err.message,
+      errorCode: err.code ?? null,
+      latencyMs: Math.round(performance.now() - started),
+      payload,
+    }
+  }
+}
+
+async function fanOut(prepared) {
+  if (STAGGER_MS > 0) {
+    const results = []
+    for (const item of prepared) {
+      results.push(await placeOne(item))
+      await new Promise(resolve => setTimeout(resolve, STAGGER_MS))
+    }
+    return results
+  }
+  return Promise.all(prepared.map(placeOne))
+}
+
+app.post('/api/orders/place', async (req, res) => {
+  if (!requireAccounts(res)) return
+  const body = req.body || {}
+  if (body.confirm !== true) {
+    return res.status(400).json({ error: 'confirm: true is required to place orders' })
+  }
+
+  const { errors, order } = validate(body)
+  if (errors.length) return res.status(400).json({ error: errors.join(' · ') })
+
+  const liveSelected = order.accounts
+    .map(label => accountMap().get(label))
+    .filter(account => dhan.accountEnv(account) === 'live')
+
+  if (liveSelected.length && !dhan.livePlacementAllowed()) {
+    return res.status(403).json({
+      error: `Live order blocked. ${liveSelected.map(a => a.label).join(', ')} use LIVE tokens. Restart the server with ALLOW_LIVE=true to allow real orders.`,
+      liveAccounts: liveSelected.map(a => a.label),
+    })
+  }
+
+  const batchId = `mr-${Date.now().toString(36)}`
+  const createdAt = new Date().toISOString()
+  const mode = dhan.getMode()
+  const prepared = buildPrepared(order, batchId)
+
+  if (dhan.dryRun()) {
+    return res.json({
+      id: batchId,
+      createdAt,
+      mode,
+      dryRun: true,
+      order,
+      results: prepared.map(item => ({
+        label: item.label,
+        ok: null,
+        dryRun: true,
+        payload: item.payload,
+      })),
+    })
+  }
+
+  const results = await fanOut(prepared)
+  const batch = { id: batchId, createdAt, mode, order, results }
+  await appendBatch(batch)
+  res.json(batch)
+})
+
+app.post('/api/positions', async (req, res) => {
+  if (!requireAccounts(res)) return
+  const requested = Array.isArray(req.body?.accounts) ? req.body.accounts.map(String) : []
+  const labels = requested.length ? [...new Set(requested)] : ACCOUNTS.map(a => a.label)
+  const known = accountMap()
+
+  const results = await Promise.all(
+    labels.map(async label => {
+      const account = known.get(label)
+      if (!account) return { label, ok: false, error: 'unknown account', positions: [] }
+      try {
+        const raw = await dhan.getPositions(account)
+        const list = Array.isArray(raw) ? raw : (raw?.data || [])
+        const positions = list
+          .map(p => {
+            const netQty = Number(p.netQty ?? p.net_qty ?? 0)
+            const realized = Number(p.realizedProfit ?? p.realized_profit ?? 0)
+            const unrealized = Number(p.unrealizedProfit ?? p.unrealized_profit ?? 0)
+            return {
+              exchangeSegment: p.exchangeSegment || p.exchange_segment || '',
+              productType: p.productType || p.product_type || '',
+              securityId: String(p.securityId ?? p.security_id ?? ''),
+              tradingSymbol: p.tradingSymbol || p.trading_symbol || p.securityId || '',
+              positionType: p.positionType || p.position_type || (netQty > 0 ? 'LONG' : netQty < 0 ? 'SHORT' : 'CLOSED'),
+              netQty,
+              buyAvg: Number(p.buyAvg ?? p.buy_avg ?? 0),
+              sellAvg: Number(p.sellAvg ?? p.sell_avg ?? 0),
+              buyQty: Number(p.buyQty ?? p.dayBuyQty ?? p.buy_qty ?? 0),
+              sellQty: Number(p.sellQty ?? p.daySellQty ?? p.sell_qty ?? 0),
+              realizedProfit: Number.isFinite(realized) ? realized : 0,
+              unrealizedProfit: Number.isFinite(unrealized) ? unrealized : 0,
+              carryForwardBuyQty: Number(p.carryForwardBuyQty ?? 0),
+              carryForwardSellQty: Number(p.carryForwardSellQty ?? 0),
+            }
+          })
+          .filter(p => p.netQty !== 0 || p.buyQty !== 0 || p.sellQty !== 0 || p.realizedProfit !== 0 || p.unrealizedProfit !== 0)
+
+        const totalRealized = positions.reduce((s, p) => s + p.realizedProfit, 0)
+        const totalUnrealized = positions.reduce((s, p) => s + p.unrealizedProfit, 0)
+        return {
+          label,
+          env: dhan.accountEnv(account),
+          ok: true,
+          positions,
+          totals: {
+            realized: totalRealized,
+            unrealized: totalUnrealized,
+            mtm: totalRealized + totalUnrealized,
+            count: positions.length,
+          },
+        }
+      } catch (err) {
+        return { label, ok: false, error: err.message, code: err.code || null, positions: [] }
+      }
+    })
+  )
+
+  const totals = {
+    realized: results.reduce((s, r) => s + (r.totals?.realized || 0), 0),
+    unrealized: results.reduce((s, r) => s + (r.totals?.unrealized || 0), 0),
+  }
+  totals.mtm = totals.realized + totals.unrealized
+
+  res.json({ at: new Date().toISOString(), results, totals })
+})
+
+app.post('/api/orders/status', async (req, res) => {
+  if (!requireAccounts(res)) return
+  const rows = Array.isArray(req.body?.orders) ? req.body.orders.slice(0, 25) : []
+  if (rows.length === 0) return res.status(400).json({ error: 'orders array is required' })
+
+  const known = accountMap()
+  const results = await Promise.all(
+    rows.map(async row => {
+      const account = known.get(String(row.label))
+      if (!account || !row.orderId) {
+        return { label: row.label, orderId: row.orderId, ok: false, error: 'unknown account or orderId' }
+      }
+      try {
+        const order = await dhan.getOrder(account, String(row.orderId))
+        return {
+          label: row.label,
+          orderId: row.orderId,
+          ok: true,
+          status: order?.orderStatus ?? null,
+          filledQty: order?.filledQty ?? order?.filled_quantity ?? null,
+          remainingQty: order?.remainingQuantity ?? null,
+          avgPrice: order?.averageTradedPrice ?? order?.average_traded_price ?? null,
+        }
+      } catch (err) {
+        return { label: row.label, orderId: row.orderId, ok: false, error: err.message }
+      }
+    })
+  )
+  res.json({ results })
+})
+
+app.get('/api/orders/log', async (req, res) => {
+  const limit = Number(req.query.limit) || 20
+  res.json({ batches: await listBatches(limit) })
+})
+
+app.get('/api/instruments/search', async (req, res) => {
+  const query = String(req.query.q || '').trim()
+  if (query.length < 1) return res.json({ results: [] })
+  try {
+    const results = await searchInstruments(query, {
+      exchange: req.query.exchange ? String(req.query.exchange) : undefined,
+      limit: Math.max(1, Math.min(Number(req.query.limit) || 20, 50)),
+    })
+    res.json({ results })
+  } catch (err) {
+    res.status(502).json({ error: err.message })
+  }
+})
+
+const quoteCache = new Map()
+const QUOTE_TTL_MS = 1500
+
+const toNumber = value => {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
+function normalizeQuote(entry) {
+  if (!entry || typeof entry !== 'object') return null
+  const rawLtp = toNumber(entry.last_price ?? entry.lastPrice ?? entry.ltp)
+  const prevClose = toNumber(entry.ohlc?.close ?? entry.prev_close ?? entry.close)
+  const ltp = rawLtp && rawLtp > 0 ? rawLtp : (prevClose && prevClose > 0 ? prevClose : null)
+  if (ltp === null) return null
+  const change = rawLtp && rawLtp > 0 && prevClose ? rawLtp - prevClose : null
+  const pct = rawLtp && rawLtp > 0 && prevClose ? (change / prevClose) * 100 : null
+  return {
+    ltp,
+    prevClose,
+    change,
+    pct,
+    volume: toNumber(entry.volume),
+    oi: toNumber(entry.oi),
+    stale: !(rawLtp && rawLtp > 0),
+  }
+}
+
+app.post('/api/quotes', async (req, res) => {
+  if (!requireAccounts(res)) return
+
+  const body = req.body || {}
+  const segment = String(body.segment || 'NSE_FNO').toUpperCase()
+  if (!dhan.QUOTE_SEGMENTS.includes(segment)) {
+    return res.status(400).json({ error: 'unsupported exchange segment for quotes' })
+  }
+
+  const ids = [...new Set(
+    (Array.isArray(body.securityIds) ? body.securityIds : [])
+      .map(String)
+      .filter(id => /^\d+$/.test(id))
+  )]
+  if (ids.length === 0) return res.status(400).json({ error: 'securityIds is required' })
+  if (ids.length > 1000) return res.status(400).json({ error: 'maximum 1000 securityIds per request' })
+
+  const known = accountMap()
+  const requested = body.account ? String(body.account) : null
+  if (requested && !known.has(requested)) {
+    return res.status(400).json({ error: `unknown account: ${requested}` })
+  }
+
+  const labels = [...new Set([
+    requested,
+    ...ACCOUNTS.filter(account => account.env === 'live').map(account => account.label),
+    ...ACCOUNTS.map(account => account.label),
+  ].filter(Boolean))]
+
+  const errors = []
+  for (const label of labels) {
+    const account = known.get(label)
+    if (!account) continue
+
+    const key = `${account.clientId}|${segment}|${ids.join(',')}`
+    const hit = quoteCache.get(key)
+    const now = Date.now()
+
+    try {
+      let raw
+      if (hit && now - hit.at < QUOTE_TTL_MS) {
+        raw = hit.value
+      } else {
+        raw = await dhan.getQuotes(account, segment, ids)
+        quoteCache.set(key, { at: now, value: raw })
+        if (quoteCache.size > 60) {
+          const oldest = [...quoteCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]
+          quoteCache.delete(oldest[0])
+        }
+      }
+
+      const quotes = {}
+      for (const id of ids) {
+        const normalized = normalizeQuote(raw?.[id])
+        if (normalized) quotes[id] = normalized
+      }
+
+      return res.json({ segment, account: label, at: new Date().toISOString(), quotes })
+    } catch (err) {
+      errors.push({ label, code: err.code || null, message: err.message })
+    }
+  }
+
+  if (errors.some(item => item.code === 'DH-806')) {
+    return res.status(409).json({
+      code: 'DATA_PLAN',
+      error: 'Dhan Data API is not subscribed. Subscribe at web.dhan.co → Profile → Get Trading & Data APIs → Data APIs, then regenerate the access token.',
+      errors,
+    })
+  }
+
+  res.status(502).json({
+    code: errors[0]?.code || null,
+    error: errors[0]?.message || 'Could not fetch quotes',
+    errors,
+  })
+})
+
+app.get('/api/instruments/index-meta', async (_req, res) => {
+  try {
+    res.json({ underlyings: await getIndexMeta() })
+  } catch (err) {
+    res.status(502).json({ error: err.message })
+  }
+})
+
+app.get('/api/instruments/index-chain', async (req, res) => {
+  const underlying = String(req.query.underlying || '')
+  const expiry = String(req.query.expiry || '')
+  try {
+    res.json(await getIndexChain(underlying, expiry))
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
+app.use(express.static(path.join(__dirname, '../public')))
+
+app.use((err, _req, res, _next) => {
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON body' })
+  }
+  res.status(500).json({ error: err?.message || 'Server error' })
+})
+
+app.listen(PORT, HOST, () => {
+  const mode = dhan.getMode()
+  console.log(`Dhan order router on http://${HOST}:${PORT}`)
+  console.log(`Mode: ${mode.toUpperCase()} (${dhan.baseUrl()})`)
+  if (configError) console.log(`Accounts: NOT CONFIGURED — ${configError}`)
+  else console.log(`Accounts: ${ACCOUNTS.length} configured`)
+  if (mode === 'live' && !dhan.livePlacementAllowed()) {
+    console.log('Live placement is BLOCKED until ALLOW_LIVE=true')
+  }
+})

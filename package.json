@@ -1,0 +1,17 @@
+{
+  "name": "dhan-order-router",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Place one Dhan order across multiple selected accounts in parallel",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "dev": "node --env-file-if-exists=.env --watch server/index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=20.12"
+  }
+}

@@ -1,0 +1,977 @@
+const $ = id => document.getElementById(id)
+const state = {
+  config: null, selected: new Set(), batch: null, indexMeta: [], underlying: 'NIFTY', chain: null, lastEnv: null,
+  quotes: {}, quoteIds: [], quoteSegment: null, quoteError: null, quoteAt: null, quoteAccount: null, quoteTimer: null, quotePlanMissing: false,
+  spot: {},
+}
+let manualTimer = null
+
+const ALLOWED_SEGMENTS = ['NSE_EQ', 'NSE_FNO', 'BSE_EQ', 'BSE_FNO', 'MCX_COMM']
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    method: options.method || 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    body: options.body,
+  })
+  const text = await res.text()
+  let json = null
+  try {
+    json = text ? JSON.parse(text) : null
+  } catch {
+    json = { error: text }
+  }
+  if (!res.ok) {
+    const err = new Error(json?.error || `HTTP ${res.status}`)
+    err.code = json?.code || null
+    err.status = res.status
+    err.details = json?.errors || null
+    throw err
+  }
+  return json
+}
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]))
+}
+
+function money(value) {
+  if (value === null || value === undefined || value === '') return '—'
+  const n = Number(value)
+  if (!Number.isFinite(n)) return '—'
+  return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+}
+
+function table(headers, rows) {
+  return `<div class="table-wrap"><table><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`
+}
+
+function showConfigError(message) {
+  $('configError').hidden = false
+  $('configError').textContent = message
+}
+
+function setFormStatus(text, kind = '') {
+  const el = $('accountFormStatus')
+  el.textContent = text
+  el.className = `hint ${kind}`
+}
+
+async function boot() {
+  try {
+    state.config = await api('/api/config')
+  } catch (err) {
+    showConfigError(`Cannot reach the API. Start the server with npm start. (${err.message})`)
+    return
+  }
+  if (state.config.configError) showConfigError(state.config.configError)
+  renderMode()
+  renderAccounts()
+  refreshLog()
+  loadIndexMeta()
+  refreshPositions()
+  startPositionsAutoRefresh()
+}
+
+function renderMode() {
+  const config = state.config
+  const badge = $('modeBadge')
+  badge.textContent = config.mode.toUpperCase()
+  badge.className = `badge ${config.mode}`
+  $('baseUrl').textContent = config.baseUrl
+
+  const liveCount = config.accounts.filter(account => account.env === 'live').length
+  const notes = []
+  if (liveCount > 0) {
+    notes.push(`${liveCount} LIVE account(s) · ${config.livePlacementAllowed ? 'real orders ENABLED' : 'placement blocked (ALLOW_LIVE=false)'}`)
+  } else {
+    notes.push('sandbox — no real orders')
+  }
+  if (config.dryRun) notes.push('DRY_RUN on')
+  notes.push(`${config.accounts.length} account(s)`)
+  if (config.staggerMs > 0) notes.push(`stagger ${config.staggerMs} ms`)
+  $('modeNote').textContent = notes.join(' · ')
+
+  $('placeHint').textContent = liveCount > 0
+    ? (config.livePlacementAllowed
+      ? 'LIVE accounts selected send real money orders. Double-check quantity and price.'
+      : 'You have LIVE accounts, but placement is blocked until the server is restarted with ALLOW_LIVE=true.')
+    : 'All accounts are sandbox — orders never reach the real market.'
+}
+
+async function reloadConfig() {
+  state.config = await api('/api/config')
+  if (state.config.configError) showConfigError(state.config.configError)
+  else $('configError').hidden = true
+  renderMode()
+  renderAccounts()
+}
+
+function renderAccounts() {
+  const wrap = $('accounts')
+  wrap.innerHTML = ''
+
+  if (!state.config.accounts.length) {
+    wrap.innerHTML = '<p class="muted">No accounts yet. Add one below with your client ID and access token.</p>'
+    updateSelectionHint()
+    return
+  }
+
+  state.config.accounts.forEach(account => {
+    const row = document.createElement('div')
+    row.className = 'account'
+    row.innerHTML = `
+      <input type="checkbox" ${state.selected.has(account.label) ? 'checked' : ''} />
+      <span class="account-name">${esc(account.label)}</span>
+      <span class="badge ${esc(account.env)}">${esc(String(account.env || '').toUpperCase())}</span>
+      <span class="muted small mono">${esc(account.clientIdMasked)}</span>
+      <span class="pill">qty ×${esc(account.quantityMultiplier)}</span>
+      <span class="status" data-status="${esc(account.label)}"></span>
+      <button type="button" class="ghost small-btn remove-btn">Remove</button>`
+
+    row.querySelector('input').addEventListener('change', event => {
+      if (event.target.checked) state.selected.add(account.label)
+      else state.selected.delete(account.label)
+      updateSelectionHint()
+    })
+
+    row.querySelector('.remove-btn').addEventListener('click', async () => {
+      if (!window.confirm(`Remove account "${account.label}"? Its token is deleted from accounts.json.`)) return
+      try {
+        await api(`/api/accounts/${encodeURIComponent(account.label)}`, { method: 'DELETE' })
+        state.selected.delete(account.label)
+        await reloadConfig()
+        setFormStatus(`Removed "${account.label}".`, 'good')
+      } catch (err) {
+        setFormStatus(err.message, 'bad')
+      }
+    })
+
+    wrap.appendChild(row)
+  })
+
+  updateSelectionHint()
+}
+
+function updateSelectionHint() {
+  const total = state.config?.accounts.length || 0
+  $('selectionHint').textContent = `${state.selected.size} of ${total} account(s) selected`
+}
+
+function selectAll(on) {
+  state.selected = on ? new Set(state.config.accounts.map(a => a.label)) : new Set()
+  renderAccounts()
+}
+
+async function saveAccount() {
+  const payload = {
+    label: $('acctLabel').value.trim(),
+    clientId: $('acctClientId').value.trim(),
+    accessToken: $('acctToken').value.trim(),
+    quantityMultiplier: Number($('acctMultiplier').value) || 1,
+  }
+  if (!payload.label) return setFormStatus('Enter a label (e.g. "me" or "friend").', 'bad')
+  if (!/^\d+$/.test(payload.clientId)) return setFormStatus('Client ID must be numeric.', 'bad')
+
+  const existing = state.config.accounts.find(a => a.label === payload.label)
+  if (!payload.accessToken && !existing) return setFormStatus('Paste the Dhan access token for a new account.', 'bad')
+  if (state.lastEnv) payload.env = state.lastEnv
+
+  const button = $('saveAccount')
+  button.disabled = true
+  try {
+    await api('/api/accounts', { method: 'POST', body: JSON.stringify(payload) })
+    $('acctToken').value = ''
+    state.selected.add(payload.label)
+    await reloadConfig()
+    setFormStatus(`Saved "${payload.label}".`, 'good')
+  } catch (err) {
+    setFormStatus(err.message, 'bad')
+  } finally {
+    button.disabled = false
+  }
+}
+
+async function checkConnection() {
+  const payload = {
+    label: $('acctLabel').value.trim(),
+    clientId: $('acctClientId').value.trim(),
+    accessToken: $('acctToken').value.trim(),
+  }
+  const button = $('checkConnection')
+  button.disabled = true
+  setFormStatus('Checking connection…', '')
+  try {
+    const out = await api('/api/accounts/connect', { method: 'POST', body: JSON.stringify(payload) })
+    if (!out.ok) {
+      state.lastEnv = null
+      throw new Error(out.errors.join(' · '))
+    }
+
+    state.lastEnv = out.env
+    const name = out.profile?.name || out.profile?.clientId || 'connected'
+    const balance = out.funds?.available != null ? money(out.funds.available) : 'balance —'
+    const ip = out.ip?.ordersAllowed === true
+      ? 'IP ok'
+      : out.ip?.ordersAllowed === false
+        ? 'IP blocked'
+        : (out.env === 'live' ? 'IP not verifiable here — check IP Setup in Dhan Web' : 'IP not whitelisted')
+    const expiry = out.tokenExpiry
+      ? new Date(out.tokenExpiry).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+      : 'unknown'
+    let note = `${out.env.toUpperCase()} · ${name} · ${balance} · ${ip} · token till ${expiry}`
+    if (out.env === 'live' && !state.config.livePlacementAllowed) {
+      note += ' — real orders stay blocked until ALLOW_LIVE=true'
+    }
+    setFormStatus(note, out.env === 'live' ? 'warn' : 'good')
+  } catch (err) {
+    state.lastEnv = null
+    setFormStatus(err.message, 'bad')
+  } finally {
+    button.disabled = false
+  }
+}
+
+async function checkAccounts() {
+  const button = $('checkAccounts')
+  button.disabled = true
+  button.textContent = 'Checking…'
+  try {
+    const labels = state.selected.size ? [...state.selected] : state.config.accounts.map(a => a.label)
+    const out = await api('/api/accounts/check', {
+      method: 'POST',
+      body: JSON.stringify({ accounts: labels }),
+    })
+
+    out.results.forEach(result => {
+      const el = document.querySelector(`[data-status="${CSS.escape(result.label)}"]`)
+      if (!el) return
+      if (!result.ok) {
+        el.textContent = result.errors.join(' | ')
+        el.className = 'status bad'
+        return
+      }
+      const balance = result.funds?.available != null ? money(result.funds.available) : 'balance —'
+      const ip = result.ip?.ordersAllowed === true
+        ? 'IP ok'
+        : result.ip?.ordersAllowed === false
+          ? 'IP blocked'
+          : 'IP unknown'
+      el.textContent = `${balance} · ${ip}`
+      el.className = `status ${result.ip?.ordersAllowed === false ? 'warn' : 'good'}`
+    })
+  } catch (err) {
+    alert(err.message)
+  } finally {
+    button.disabled = false
+    button.textContent = 'Check selected'
+  }
+}
+
+function currentUnderlying() {
+  return state.indexMeta.find(u => u.name === state.underlying) || null
+}
+
+async function loadIndexMeta() {
+  const wrap = $('underlyingTabs')
+  try {
+    const out = await api('/api/instruments/index-meta')
+    state.indexMeta = out.underlyings || []
+  } catch (err) {
+    $('chainWrap').innerHTML = `<p class="muted small">Could not load instruments: ${esc(err.message)}</p>`
+    return
+  }
+
+  wrap.innerHTML = state.indexMeta.map(u =>
+    `<button type="button" data-underlying="${esc(u.name)}" class="${u.name === state.underlying ? 'active' : ''}">${esc(u.name)}</button>`
+  ).join('')
+
+  wrap.querySelectorAll('button').forEach(button => {
+    button.addEventListener('click', () => {
+      state.underlying = button.dataset.underlying
+      wrap.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.underlying === state.underlying))
+      renderExpiries()
+      refreshChain()
+    })
+  })
+
+  renderExpiries()
+  refreshChain()
+}
+
+function renderExpiries() {
+  const underlying = currentUnderlying()
+  const select = $('expirySelect')
+  select.innerHTML = ''
+  if (!underlying) return
+
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000
+  const upcoming = underlying.expiries.filter(e => new Date(String(e.value).replace(' ', 'T')).getTime() >= cutoff)
+  const list = (upcoming.length ? upcoming : underlying.expiries).slice(0, 12)
+
+  list.forEach(expiry => {
+    const option = document.createElement('option')
+    option.value = expiry.value
+    option.textContent = `${expiry.label} · ${expiry.options} contracts`
+    select.appendChild(option)
+  })
+}
+
+function resetQuotes() {
+  stopQuotePolling()
+  state.quotes = {}
+  state.quoteIds = []
+  state.quoteAt = null
+  if (!state.quotePlanMissing) state.quoteError = null
+  renderQuoteStatus()
+}
+
+function refreshChain() {
+  resetQuotes()
+  if ($('indexType').value === 'FUTURES') {
+    renderFutures()
+    return
+  }
+  loadChain()
+}
+
+async function loadSpot() {
+  const sec = INDEX_SECURITY[state.underlying]
+  if (!sec) return null
+  try {
+    const out = await api('/api/quotes', { method: 'POST', body: JSON.stringify({ segment: 'IDX_I', securityIds: [sec] }) })
+    const q = out.quotes?.[sec]
+    if (q?.ltp) {
+      state.spot[state.underlying] = q.ltp
+      $('spotLabel').textContent = `${state.underlying} spot ${q.ltp.toFixed(2)}`
+    }
+    return q?.ltp || null
+  } catch {
+    // spot is optional; fall back to middle strikes
+    $('spotLabel').textContent = $('spotLabel').textContent || `${state.underlying} spot unavailable`
+    return null
+  }
+}
+
+async function loadChain() {
+  const expiry = $('expirySelect').value
+  const wrap = $('chainWrap')
+  if (!expiry) {
+    wrap.innerHTML = '<p class="muted small">No expiries available.</p>'
+    return
+  }
+
+  wrap.innerHTML = '<p class="muted small">Loading chain…</p>'
+  try {
+    const [out] = await Promise.all([
+      api(`/api/instruments/index-chain?underlying=${encodeURIComponent(state.underlying)}&expiry=${encodeURIComponent(expiry)}`),
+      loadSpot(),
+    ])
+    state.chain = out
+    renderOptions(out)
+  } catch (err) {
+    wrap.innerHTML = `<p class="muted small">Could not load chain: ${esc(err.message)}</p>`
+  }
+}
+
+function legPick(leg, strike, type) {
+  return {
+    securityId: leg.securityId,
+    segment: currentUnderlying()?.exchangeSegment,
+    label: `${state.underlying} ${strike} ${type}`,
+    lotSize: leg.lotSize,
+  }
+}
+
+function actionCell(leg, strike, type) {
+  if (!leg) return '<td class="leg-actions"></td>'
+  const attr = esc(JSON.stringify(legPick(leg, strike, type)))
+  return `<td class="leg-actions">
+      <button type="button" class="bs buy" data-side="BUY" data-pick="${attr}" title="Buy ${esc(state.underlying)} ${strike} ${type}">B</button>
+      <button type="button" class="bs sell" data-side="SELL" data-pick="${attr}" title="Sell ${esc(state.underlying)} ${strike} ${type}">S</button>
+    </td>`
+}
+
+function priceCell(leg) {
+  if (!leg) return '<td class="leg-price muted">—</td>'
+  return `<td class="leg-price" data-quote="${esc(leg.securityId)}">
+      <span class="ltp">—</span>
+      <span class="chg"></span>
+    </td>`
+}
+
+const INDEX_SECURITY = { NIFTY: '13', SENSEX: '51' }
+
+function pickAroundAtm(strikes, spot) {
+  if (!strikes.length) return []
+  const windowEachSide = 5 // 5 above + ATM + 4 below = 10 strikes = 20 options (10 CE + 10 PE)
+  let atmIndex = 0
+  if (Number.isFinite(spot) && spot > 0) {
+    let best = Infinity
+    strikes.forEach((s, i) => {
+      const d = Math.abs(s.strike - spot)
+      if (d < best) { best = d; atmIndex = i }
+    })
+  } else {
+    atmIndex = Math.floor(strikes.length / 2)
+  }
+  const total = 10
+  const start = Math.max(0, Math.min(atmIndex - 4, strikes.length - total))
+  return strikes.slice(start, start + total)
+}
+
+function renderOptions(chain) {
+  const wrap = $('chainWrap')
+  const filter = $('strikeFilter').value.trim()
+  const spot = state.spot?.[state.underlying]
+  const strikes = filter
+    ? chain.strikes.filter(s => String(s.strike).includes(filter)).slice(0, 20)
+    : pickAroundAtm(chain.strikes, spot)
+
+  if (!strikes.length) {
+    wrap.innerHTML = '<p class="muted small">No strikes match this filter.</p>'
+    state.quoteIds = []
+    return
+  }
+
+  const atmStrike = Number.isFinite(spot) && spot > 0
+    ? strikes.reduce((best, s) => Math.abs(s.strike - spot) < Math.abs(best.strike - spot) ? s : best, strikes[0]).strike
+    : null
+
+  const rows = strikes.map(s => {
+    const isAtm = atmStrike !== null && s.strike === atmStrike
+    return `
+    <tr class="${isAtm ? 'atm-row' : ''}">
+      ${actionCell(s.ce, s.strike, 'CE')}
+      ${priceCell(s.ce)}
+      <td class="mono strike">${s.strike}${isAtm ? '<span class="atm-tag">ATM</span>' : ''}</td>
+      ${priceCell(s.pe)}
+      ${actionCell(s.pe, s.strike, 'PE')}
+    </tr>`
+  }).join('')
+
+  wrap.innerHTML = `<div class="chain-scroll">${table(['CALL', 'CE LTP', 'Strike', 'PE LTP', 'PUT'], rows)}</div>`
+  bindLegActions(wrap)
+
+  state.quoteSegment = chain.exchangeSegment
+  state.quoteIds = strikes.flatMap(s => [s.ce?.securityId, s.pe?.securityId]).filter(Boolean)
+  loadQuotes()
+}
+
+function renderFutures() {
+  const wrap = $('chainWrap')
+  const underlying = currentUnderlying()
+  const futures = (underlying?.futures || []).slice(0, 12)
+
+  if (!futures.length) {
+    wrap.innerHTML = '<p class="muted small">No futures found.</p>'
+    state.quoteIds = []
+    return
+  }
+
+  const rows = futures.map(f => {
+    const pick = { securityId: f.securityId, segment: underlying.exchangeSegment, label: f.symbol, lotSize: f.lotSize }
+    const attr = esc(JSON.stringify(pick))
+    return `<tr>
+      <td class="mono">${esc(f.symbol)}</td>
+      <td>${esc(f.label)}</td>
+      <td class="mono">${esc(f.lotSize ?? '—')}</td>
+      <td class="leg-price" data-quote="${esc(f.securityId)}"><span class="ltp">—</span><span class="chg"></span></td>
+      <td class="leg-actions">
+        <button type="button" class="bs buy" data-side="BUY" data-pick="${attr}">B</button>
+        <button type="button" class="bs sell" data-side="SELL" data-pick="${attr}">S</button>
+      </td>
+    </tr>`
+  }).join('')
+
+  wrap.innerHTML = table(['Future', 'Expiry', 'Lot size', 'LTP', ''], rows)
+  bindLegActions(wrap)
+
+  state.quoteSegment = underlying.exchangeSegment
+  state.quoteIds = futures.map(f => f.securityId)
+  loadQuotes()
+}
+
+function bindLegActions(root) {
+  root.querySelectorAll('[data-pick]').forEach(button => {
+    button.addEventListener('click', () => {
+      let pick
+      try {
+        pick = JSON.parse(button.dataset.pick)
+      } catch {
+        return
+      }
+      applyPick(pick, button.dataset.side)
+    })
+  })
+}
+
+function applyPick(pick, side) {
+  if (side === 'BUY' || side === 'SELL') $('transactionType').value = side
+  $('securityId').value = pick.securityId
+  if (pick.segment && ALLOWED_SEGMENTS.includes(pick.segment)) {
+    $('exchangeSegment').value = pick.segment
+  }
+
+  const quote = state.quotes?.[pick.securityId]
+  if (quote && $('orderType').value === 'LIMIT') {
+    $('price').value = quote.ltp.toFixed(2)
+  }
+
+  const quantity = Number($('quantity').value)
+  if (pick.lotSize && (!quantity || quantity < pick.lotSize)) {
+    $('quantity').value = pick.lotSize
+  }
+
+  const bits = [`Selected: ${side || ''} ${pick.label}`.replace(/\s+/g, ' '), `security ID ${pick.securityId}`]
+  if (pick.lotSize) bits.push(`1 lot = ${pick.lotSize}`)
+  if (quote) bits.push(`LTP ${quote.ltp.toFixed(2)}`)
+  $('selectedInstrument').textContent = bits.join(' · ')
+
+  const panel = $('orderPanel')
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  panel.classList.add('flash')
+  setTimeout(() => panel.classList.remove('flash'), 1000)
+}
+
+/* ---------- live quotes ---------- */
+
+async function loadQuotes({ manual = false } = {}) {
+  if (state.quotePlanMissing && !manual) return
+
+  const ids = state.quoteIds || []
+  const segment = state.quoteSegment
+  if (!ids.length || !segment) return
+
+  try {
+    const out = await api('/api/quotes', {
+      method: 'POST',
+      body: JSON.stringify({ segment, securityIds: ids }),
+    })
+    state.quotes = out.quotes || {}
+    state.quoteError = null
+    state.quoteAt = out.at
+    state.quoteAccount = out.account
+    applyQuotes()
+    renderQuoteStatus()
+    startQuotePolling()
+  } catch (err) {
+    state.quoteError = err
+    state.quoteAt = null
+    if (err.code === 'DATA_PLAN') state.quotePlanMissing = true
+    stopQuotePolling()
+    renderQuoteStatus()
+  }
+}
+
+function applyQuotes() {
+  document.querySelectorAll('[data-quote]').forEach(cell => {
+    const quote = state.quotes?.[cell.dataset.quote]
+    const ltp = cell.querySelector('.ltp')
+    const chg = cell.querySelector('.chg')
+    if (!ltp) return
+    if (!quote) {
+      ltp.textContent = '—'
+      ltp.className = 'ltp'
+      if (chg) chg.textContent = ''
+      return
+    }
+    ltp.textContent = Number(quote.ltp).toFixed(2)
+    ltp.className = `ltp ${quote.stale ? 'muted-price' : quote.change > 0 ? 'up' : quote.change < 0 ? 'down' : ''}`
+    if (chg) {
+      chg.textContent = quote.pct == null ? (quote.stale ? 'close' : '') : `${quote.pct > 0 ? '+' : ''}${quote.pct.toFixed(2)}%`
+      chg.className = `chg ${quote.pct > 0 ? 'up' : quote.pct < 0 ? 'down' : ''}`
+    }
+  })
+}
+
+function renderQuoteStatus() {
+  const el = $('quoteStatus')
+  if (!el) return
+
+  if (state.quoteError) {
+    const err = state.quoteError
+    el.className = 'quote-status bad'
+    el.textContent = err.code === 'DATA_PLAN'
+      ? 'LTP needs Dhan Data API (₹499 + GST/month). Dhan Web → Profile → Get Trading & Data APIs → Data APIs. Strike selection still works without it.'
+      : `Live prices unavailable: ${err.message}`
+    return
+  }
+
+  if (!state.quoteAt) {
+    el.className = 'quote-status'
+    el.textContent = 'Fetching live prices…'
+    return
+  }
+
+  el.className = 'quote-status good'
+  el.textContent = `Prices ${new Date(state.quoteAt).toLocaleTimeString('en-IN')}${state.quoteAccount ? ' · ' + state.quoteAccount : ''} · auto-refresh 5s`
+}
+
+function startQuotePolling() {
+  if (state.quoteTimer || state.quoteError) return
+  state.quoteTimer = setInterval(() => {
+    if (document.hidden) return
+    loadQuotes()
+  }, 5000)
+}
+
+function stopQuotePolling() {
+  if (state.quoteTimer) {
+    clearInterval(state.quoteTimer)
+    state.quoteTimer = null
+  }
+}
+
+function syncPriceField() {
+  $('priceWrap').hidden = $('orderType').value !== 'LIMIT'
+}
+
+function collect() {
+  const orderType = $('orderType').value
+  return {
+    transactionType: $('transactionType').value,
+    exchangeSegment: $('exchangeSegment').value,
+    productType: $('productType').value,
+    orderType,
+    validity: $('validity').value,
+    securityId: $('securityId').value.trim(),
+    quantity: Number($('quantity').value),
+    price: orderType === 'LIMIT' ? Number($('price').value) : 0,
+    triggerPrice: $('triggerPrice').value === '' ? undefined : Number($('triggerPrice').value),
+    accounts: [...state.selected],
+  }
+}
+
+function validateLocally(order) {
+  const problems = []
+  if (!order.accounts.length) problems.push('select at least one account')
+  if (!/^\d+$/.test(order.securityId)) problems.push('select or enter a numeric security ID')
+  if (!Number.isInteger(order.quantity) || order.quantity < 1) problems.push('quantity must be a positive whole number')
+  if (order.orderType === 'LIMIT' && !(order.price > 0)) problems.push('limit price must be greater than 0')
+  return problems
+}
+
+async function previewOrders() {
+  const order = collect()
+  const problems = validateLocally(order)
+  if (problems.length) return alert(problems.join('\n'))
+
+  const button = $('preview')
+  button.disabled = true
+  try {
+    const out = await api('/api/orders/preview', { method: 'POST', body: JSON.stringify(order) })
+    renderPreview(out)
+  } catch (err) {
+    alert(err.message)
+  } finally {
+    button.disabled = false
+  }
+}
+
+function renderPreview(out) {
+  $('previewPanel').hidden = false
+  $('previewMeta').textContent = `${out.mode.toUpperCase()}${out.dryRun ? ' · dry run' : ''} · ${out.id}`
+
+  const rows = out.orders.map(item => `
+    <tr>
+      <td>${esc(item.label)}</td>
+      <td><span class="badge ${esc(item.env)}">${esc(String(item.env || '').toUpperCase())}</span></td>
+      <td class="mono">${esc(item.payload.dhanClientId)}</td>
+      <td class="mono">${esc(item.payload.securityId)}</td>
+      <td>${esc(item.payload.quantity)}</td>
+      <td>${item.payload.orderType === 'LIMIT' ? money(item.payload.price) : 'MARKET'}</td>
+      <td class="mono small">${esc(item.payload.correlationId)}</td>
+    </tr>`).join('')
+
+  $('previewBody').innerHTML = table(
+    ['Account', 'Env', 'Client ID', 'Security ID', 'Qty', 'Price', 'Correlation ID'],
+    rows
+  )
+  $('previewPanel').scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function placeOrders() {
+  const order = collect()
+  const problems = validateLocally(order)
+  if (problems.length) return alert(problems.join('\n'))
+
+  const summary = [
+    `${order.transactionType} ${order.quantity} × security ${order.securityId}`,
+    `${order.exchangeSegment} · ${order.productType} · ${order.orderType}${order.orderType === 'LIMIT' ? ' @ ' + order.price : ''}`,
+    `${order.accounts.length} account(s): ${order.accounts.join(', ')}`,
+    `Mode: ${state.config.mode.toUpperCase()}`,
+  ].join('\n')
+
+  if (!window.confirm(`Place this order?\n\n${summary}`)) return
+
+  if (state.config.mode === 'live') {
+    const typed = window.prompt('LIVE order — type PLACE to confirm.')
+    if ((typed || '').trim() !== 'PLACE') return
+  }
+
+  const button = $('place')
+  button.disabled = true
+  button.textContent = 'Placing…'
+  try {
+    const out = await api('/api/orders/place', {
+      method: 'POST',
+      body: JSON.stringify({ ...order, confirm: true }),
+    })
+    state.batch = out
+    renderBatch(out)
+    refreshLog()
+    refreshPositions()
+  } catch (err) {
+    alert(`Order failed: ${err.message}`)
+  } finally {
+    button.disabled = false
+    button.textContent = 'Place orders'
+  }
+}
+
+function statusCell(result) {
+  if (result.dryRun) return '<span class="pill">dry run</span>'
+  if (result.ok) return '<span class="pill good">placed</span>'
+  return `<span class="pill bad">failed${result.errorCode ? ' · ' + esc(result.errorCode) : ''}</span>`
+}
+
+function renderBatch(batch) {
+  $('resultsPanel').hidden = false
+  $('resultsTitle').textContent = batch.dryRun ? `Dry run · ${batch.id}` : `Batch ${batch.id}`
+
+  const ok = batch.results.filter(r => r.ok === true).length
+  const failed = batch.results.filter(r => r.ok === false).length
+  const meta = batch.dryRun
+    ? 'No orders were sent to Dhan.'
+    : `${ok} placed · ${failed} failed · ${String(batch.mode).toUpperCase()}`
+
+  const rows = batch.results.map(result => `
+    <tr>
+      <td>${esc(result.label)}</td>
+      <td>${statusCell(result)}</td>
+      <td class="mono">${esc(result.orderId || '—')}</td>
+      <td>${esc(result.orderStatus || result.status || '—')}</td>
+      <td>${result.latencyMs != null ? esc(result.latencyMs) + ' ms' : '—'}</td>
+      <td class="small muted">${esc(result.error || '')}</td>
+    </tr>`).join('')
+
+  $('resultsBody').innerHTML =
+    `<p class="muted small">${esc(meta)}</p>` +
+    table(['Account', 'Result', 'Order ID', 'Status', 'Latency', 'Error'], rows)
+
+  $('refreshStatus').hidden = batch.dryRun || !batch.results.some(r => r.orderId)
+  $('resultsPanel').scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function refreshStatus() {
+  if (!state.batch) return
+  const orders = state.batch.results
+    .filter(r => r.orderId)
+    .map(r => ({ label: r.label, orderId: r.orderId }))
+  if (orders.length === 0) return
+
+  const button = $('refreshStatus')
+  button.disabled = true
+  try {
+    const out = await api('/api/orders/status', { method: 'POST', body: JSON.stringify({ orders }) })
+    out.results.forEach(update => {
+      const row = state.batch.results.find(
+        r => r.label === update.label && String(r.orderId) === String(update.orderId)
+      )
+      if (!row || !update.ok) return
+      row.orderStatus = update.status || row.orderStatus
+      row.filledQty = update.filledQty
+      row.avgPrice = update.avgPrice
+    })
+    renderBatch(state.batch)
+  } catch (err) {
+    alert(err.message)
+  } finally {
+    button.disabled = false
+  }
+}
+
+async function refreshPositions({ silent = false } = {}) {
+  if (!state.config?.accounts?.length) return
+  const body = { accounts: state.selected.size ? [...state.selected] : state.config.accounts.map(a => a.label) }
+  const btn = $('refreshPositions')
+  if (!silent) { btn.disabled = true; btn.textContent = '…' }
+  try {
+    const out = await api('/api/positions', { method: 'POST', body: JSON.stringify(body) })
+    renderPositions(out)
+  } catch (err) {
+    $('positionsStatus').textContent = `Positions unavailable: ${err.message}`
+    $('positionsStatus').className = 'hint bad'
+  } finally {
+    if (!silent) { btn.disabled = false; btn.textContent = 'Refresh' }
+  }
+}
+
+function renderPositions(out) {
+  const mtm = Number(out?.totals?.mtm || 0)
+  const realized = Number(out?.totals?.realized || 0)
+  const unrealized = Number(out?.totals?.unrealized || 0)
+  const mtmEl = $('mtmTotal')
+  mtmEl.textContent = `MTM ${mtm >= 0 ? '+' : ''}₹${mtm.toFixed(2)}`
+  mtmEl.className = `mtm-total ${mtm > 0 ? 'up' : mtm < 0 ? 'down' : ''}`
+
+  const rows = []
+  for (const r of (out.results || [])) {
+    if (!r.ok) {
+      rows.push(`<tr><td>${esc(r.label)}</td><td colspan="8" class="muted small">${esc(r.error || 'error')}</td></tr>`)
+      continue
+    }
+    for (const p of (r.positions || [])) {
+      const pnl = (p.realizedProfit || 0) + (p.unrealizedProfit || 0)
+      rows.push(`<tr>
+        <td>${esc(r.label)}</td>
+        <td class="mono small">${esc(p.tradingSymbol || p.securityId)}</td>
+        <td>${esc(p.productType)}</td>
+        <td class="${p.netQty > 0 ? 'up' : p.netQty < 0 ? 'down' : ''}">${p.netQty > 0 ? 'LONG' : p.netQty < 0 ? 'SHORT' : 'CLOSED'} ${esc(p.netQty)}</td>
+        <td>${esc(p.buyAvg ? Number(p.buyAvg).toFixed(2) : '—')}</td>
+        <td>${esc(p.sellAvg ? Number(p.sellAvg).toFixed(2) : '—')}</td>
+        <td class="${p.unrealizedProfit > 0 ? 'up' : p.unrealizedProfit < 0 ? 'down' : ''}">${Number(p.unrealizedProfit).toFixed(2)}</td>
+        <td class="${p.realizedProfit > 0 ? 'up' : p.realizedProfit < 0 ? 'down' : ''}">${Number(p.realizedProfit).toFixed(2)}</td>
+        <td class="${pnl > 0 ? 'up' : pnl < 0 ? 'down' : ''}"><strong>${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}</strong></td>
+      </tr>`)
+    }
+    if (!r.positions?.length) {
+      rows.push(`<tr><td>${esc(r.label)}</td><td colspan="8" class="muted small">No open/day positions</td></tr>`)
+    }
+  }
+
+  $('positionsStatus').textContent = `Realized ₹${realized.toFixed(2)} · Unrealized ₹${unrealized.toFixed(2)} · Updated ${new Date(out.at).toLocaleTimeString('en-IN')}`
+  $('positionsStatus').className = 'hint'
+  $('positionsBody').innerHTML = rows.length
+    ? table(['Account', 'Symbol', 'Product', 'Position', 'Buy avg', 'Sell avg', 'Unrealized', 'Realized', 'P&L'], rows.join(''))
+    : '<p class="muted small">No positions.</p>'
+}
+
+let positionsTimer = null
+function startPositionsAutoRefresh() {
+  if (positionsTimer) clearInterval(positionsTimer)
+  positionsTimer = setInterval(() => {
+    if ($('autoPositions')?.checked && !document.hidden) refreshPositions({ silent: true })
+  }, 5000)
+}
+
+async function refreshLog() {
+  try {
+    const out = await api('/api/orders/log?limit=10')
+    const batches = out.batches || []
+    if (batches.length === 0) {
+      $('log').innerHTML = '<p class="muted small">No batches yet.</p>'
+      return
+    }
+
+    $('log').innerHTML = batches.map(batch => {
+      const ok = batch.results.filter(r => r.ok === true).length
+      const failed = batch.results.filter(r => r.ok === false).length
+      const order = batch.order || {}
+      return `<button type="button" class="log-row" data-batch="${esc(batch.id)}">
+        <span class="mono small">${esc(new Date(batch.createdAt).toLocaleString())}</span>
+        <span class="badge ${esc(batch.mode)}">${esc(String(batch.mode).toUpperCase())}</span>
+        <span>${esc(order.transactionType || '')} ${esc(order.quantity ?? '')} × ${esc(order.securityId || '')}</span>
+        <span class="muted small">${esc(order.exchangeSegment || '')} · ${esc(order.productType || '')}</span>
+        <span class="pill ${failed ? 'bad' : 'good'}">${ok} ok${failed ? ` · ${failed} failed` : ''}</span>
+      </button>`
+    }).join('')
+
+    document.querySelectorAll('[data-batch]').forEach(el => {
+      el.addEventListener('click', () => {
+        const batch = batches.find(b => b.id === el.dataset.batch)
+        if (batch) {
+          state.batch = batch
+          renderBatch(batch)
+        }
+      })
+    })
+  } catch (err) {
+    $('log').innerHTML = `<p class="muted small">Cannot load log: ${esc(err.message)}</p>`
+  }
+}
+
+function hideManualResults() {
+  $('manualResults').hidden = true
+  $('manualResults').innerHTML = ''
+}
+
+function onManualInput() {
+  const query = $('manualSearch').value.trim()
+  clearTimeout(manualTimer)
+  if (query.length < 2) return hideManualResults()
+  manualTimer = setTimeout(() => runManualSearch(query), 250)
+}
+
+async function runManualSearch(query) {
+  try {
+    const out = await api(`/api/instruments/search?q=${encodeURIComponent(query)}&limit=20`)
+    const items = out.results || []
+    if (items.length === 0) return hideManualResults()
+
+    $('manualResults').innerHTML = items.map((item, index) => `
+      <button type="button" class="search-item" data-index="${index}">
+        <span class="mono">${esc(item.symbol)}</span>
+        <span class="muted small">${esc(item.name)}</span>
+        <span class="pill">${esc(item.exchangeSegment)}</span>
+        <span class="mono small">${esc(item.securityId)}</span>
+      </button>`).join('')
+    $('manualResults').hidden = false
+
+    $('manualResults').querySelectorAll('.search-item').forEach(button => {
+      button.addEventListener('mousedown', event => {
+        event.preventDefault()
+        const item = items[Number(button.dataset.index)]
+        $('securityId').value = item.securityId
+        if (ALLOWED_SEGMENTS.includes(item.exchangeSegment)) {
+          $('exchangeSegment').value = item.exchangeSegment
+        }
+        $('selectedInstrument').textContent = `Selected: ${item.symbol} · security ID ${item.securityId} · ${item.exchangeSegment}`
+        $('manualSearch').value = `${item.symbol} — ${item.name}`
+        hideManualResults()
+      })
+    })
+  } catch (err) {
+    $('manualResults').innerHTML = `<p class="muted small pad">${esc(err.message)}</p>`
+    $('manualResults').hidden = false
+  }
+}
+
+$('orderType').addEventListener('change', syncPriceField)
+$('preview').addEventListener('click', previewOrders)
+$('place').addEventListener('click', placeOrders)
+$('refreshStatus').addEventListener('click', refreshStatus)
+$('refreshLog').addEventListener('click', refreshLog)
+$('refreshPositions').addEventListener('click', () => refreshPositions())
+$('autoPositions').addEventListener('change', () => { if ($('autoPositions').checked) refreshPositions() })
+$('checkAccounts').addEventListener('click', checkAccounts)
+$('checkConnection').addEventListener('click', checkConnection)
+$('saveAccount').addEventListener('click', saveAccount)
+$('selectAll').addEventListener('click', () => selectAll(true))
+$('selectNone').addEventListener('click', () => selectAll(false))
+$('refreshQuotes').addEventListener('click', () => {
+  state.quotePlanMissing = false
+  state.quoteError = null
+  renderQuoteStatus()
+  loadQuotes({ manual: true })
+})
+$('acctToken').addEventListener('input', () => { state.lastEnv = null })
+$('manualSearch').addEventListener('input', onManualInput)
+$('expirySelect').addEventListener('change', refreshChain)
+$('indexType').addEventListener('change', refreshChain)
+$('strikeFilter').addEventListener('input', () => {
+  if ($('indexType').value === 'OPTIONS' && state.chain) renderOptions(state.chain)
+})
+if ($('strikeFilter')) $('strikeFilter').placeholder = 'filter (e.g. 25900) — blank = 5 ATM strikes'
+
+document.addEventListener('click', event => {
+  if (event.target.id !== 'manualSearch' && !event.target.closest('#manualResults')) {
+    hideManualResults()
+  }
+})
+
+syncPriceField()
+boot()

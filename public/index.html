@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1220" />
+    <title>Dhan Multi-Account Order Router</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Node.js · DhanHQ v2</p>
+          <h1>Multi-Account Order Router</h1>
+          <p class="sub">Pick accounts, choose a NIFTY or SENSEX option, and fire the order into every selected account at once.</p>
+        </div>
+        <div class="mode-box">
+          <span id="modeBadge" class="badge">…</span>
+          <span id="baseUrl" class="muted small"></span>
+        </div>
+      </header>
+
+      <div id="configError" class="panel error" hidden></div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>1 · Accounts</h2>
+          <div class="row-actions">
+            <button id="selectAll" class="ghost small-btn" type="button">Select all</button>
+            <button id="selectNone" class="ghost small-btn" type="button">Clear</button>
+            <button id="checkAccounts" class="ghost" type="button">Check selected</button>
+          </div>
+        </div>
+        <div id="accounts" class="accounts"></div>
+        <p class="hint" id="selectionHint"></p>
+
+        <details class="account-form-wrap">
+          <summary>Add or update account</summary>
+          <div class="grid account-form">
+            <label>
+              <span>Label</span>
+              <input id="acctLabel" placeholder="me" autocomplete="off" />
+            </label>
+            <label>
+              <span>Client ID</span>
+              <input id="acctClientId" inputmode="numeric" placeholder="1000000001" autocomplete="off" />
+            </label>
+            <label class="span-2">
+              <span>Dhan access token</span>
+              <input id="acctToken" type="password" placeholder="paste access token" autocomplete="off" />
+            </label>
+            <label>
+              <span>Qty multiplier</span>
+              <input id="acctMultiplier" type="number" min="0.1" step="0.5" value="1" />
+            </label>
+            <div class="form-actions">
+              <button id="checkConnection" class="ghost" type="button">Check connection</button>
+              <button id="saveAccount" type="button">Save account</button>
+            </div>
+          </div>
+          <p class="hint" id="accountFormStatus">Tokens are stored only on this machine in accounts.json and never sent back to the browser.</p>
+        </details>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>2 · Instrument</h2>
+          <span class="muted small">NIFTY and SENSEX only</span>
+        </div>
+
+        <div class="segmented" id="underlyingTabs">
+          <button type="button" data-underlying="NIFTY" class="active">NIFTY</button>
+          <button type="button" data-underlying="SENSEX">SENSEX</button>
+        </div>
+
+        <div class="grid index-controls">
+          <label>
+            <span>Instrument type</span>
+            <select id="indexType">
+              <option value="OPTIONS">Options</option>
+              <option value="FUTURES">Futures</option>
+            </select>
+          </label>
+          <label>
+            <span>Expiry</span>
+            <select id="expirySelect"></select>
+          </label>
+          <label id="strikeFilterWrap">
+            <span>Filter strikes</span>
+            <input id="strikeFilter" inputmode="numeric" placeholder="e.g. 24000" />
+          </label>
+        </div>
+
+        <div class="quote-bar">
+          <span id="quoteStatus" class="quote-status">Fetching live prices…</span>
+          <span id="spotLabel" class="muted small"></span>
+          <button id="refreshQuotes" class="ghost small-btn" type="button">Refresh prices</button>
+        </div>
+
+        <div id="chainWrap" class="chain">
+          <p class="muted small">Loading instruments…</p>
+        </div>
+
+        <p class="hint" id="selectedInstrument">No instrument selected yet.</p>
+
+        <details>
+          <summary>Manual security ID / other instruments</summary>
+          <label class="manual-search">
+            <span>Search any Dhan instrument</span>
+            <input id="manualSearch" placeholder="e.g. RELIANCE, TATAMOTORS" autocomplete="off" />
+            <div id="manualResults" class="dropdown" hidden></div>
+          </label>
+        </details>
+      </section>
+
+      <section class="panel" id="orderPanel">
+        <div class="panel-head">
+          <h2>3 · Order</h2>
+          <span id="modeNote" class="muted small"></span>
+        </div>
+        <div class="grid">
+          <label>
+            <span>Side</span>
+            <select id="transactionType">
+              <option value="BUY">BUY</option>
+              <option value="SELL">SELL</option>
+            </select>
+          </label>
+          <label>
+            <span>Exchange segment</span>
+            <select id="exchangeSegment">
+              <option value="NSE_FNO">NSE_FNO (NIFTY)</option>
+              <option value="BSE_FNO">BSE_FNO (SENSEX)</option>
+              <option value="NSE_EQ">NSE_EQ (equity)</option>
+              <option value="BSE_EQ">BSE_EQ (equity)</option>
+              <option value="MCX_COMM">MCX_COMM (commodity)</option>
+            </select>
+          </label>
+          <label>
+            <span>Product</span>
+            <select id="productType">
+              <option value="INTRADAY">INTRADAY (MIS)</option>
+              <option value="CNC">CNC (delivery)</option>
+              <option value="MARGIN">MARGIN</option>
+              <option value="MTF">MTF</option>
+            </select>
+          </label>
+          <label>
+            <span>Order type</span>
+            <select id="orderType">
+              <option value="MARKET">MARKET</option>
+              <option value="LIMIT">LIMIT</option>
+            </select>
+          </label>
+          <label>
+            <span>Validity</span>
+            <select id="validity">
+              <option value="DAY">DAY</option>
+              <option value="IOC">IOC</option>
+            </select>
+          </label>
+          <label>
+            <span>Security ID</span>
+            <input id="securityId" inputmode="numeric" placeholder="pick above or type" />
+          </label>
+          <label>
+            <span>Quantity (lots × lot size)</span>
+            <input id="quantity" type="number" min="1" step="1" value="1" />
+          </label>
+          <label id="priceWrap" hidden>
+            <span>Limit price</span>
+            <input id="price" type="number" min="0" step="0.05" />
+          </label>
+          <label>
+            <span>Trigger price (optional)</span>
+            <input id="triggerPrice" type="number" min="0" step="0.05" />
+          </label>
+        </div>
+        <p class="hint">Pick <strong>B</strong> or <strong>S</strong> in the chain above to fill this ticket. Quantity is in units — use lots × the lot size shown in the chain (a single lot is filled in automatically).</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>4 · Execute</h2>
+          <span class="muted small">Same order, same moment, selected accounts only.</span>
+        </div>
+        <div class="actions">
+          <button id="preview" class="ghost" type="button">Preview payloads</button>
+          <button id="place" class="danger" type="button">Place orders</button>
+        </div>
+        <p class="hint" id="placeHint"></p>
+      </section>
+
+      <section id="previewPanel" class="panel" hidden>
+        <div class="panel-head">
+          <h2>Preview</h2>
+          <span class="muted small" id="previewMeta"></span>
+        </div>
+        <div id="previewBody"></div>
+      </section>
+
+      <section id="resultsPanel" class="panel" hidden>
+        <div class="panel-head">
+          <h2 id="resultsTitle">Results</h2>
+          <button id="refreshStatus" class="ghost small-btn" type="button">Refresh status</button>
+        </div>
+        <div id="resultsBody"></div>
+      </section>
+
+      <section class="panel" id="positionsPanel">
+        <div class="panel-head">
+          <h2>Positions / MTM</h2>
+          <div class="row-actions">
+            <span id="mtmTotal" class="mtm-total">—</span>
+            <label class="auto-refresh"><input type="checkbox" id="autoPositions" checked /> Auto</label>
+            <button id="refreshPositions" class="ghost small-btn" type="button">Refresh</button>
+          </div>
+        </div>
+        <p class="hint" id="positionsStatus">Shows positions for selected accounts (or all if none selected). Auto-refreshes every 5s.</p>
+        <div id="positionsBody"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Recent batches</h2>
+          <button id="refreshLog" class="ghost small-btn" type="button">Refresh</button>
+        </div>
+        <div id="log"></div>
+      </section>
+
+      <footer class="footer">
+        <span>Orders are real when mode is LIVE. Double-check quantity and price. Not investment advice.</span>
+      </footer>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
