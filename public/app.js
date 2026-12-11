@@ -800,10 +800,13 @@ function syncPriceField() {
 
 // Exit position modal
 let exitPos = null
+let exitPositions = [] // for close all
 
 function openExitModal(pos) {
   exitPos = pos
+  exitPositions = [pos] // single position mode
   const avail = Math.abs(pos.netQty || 0)
+  populateExitAccountSelect(pos.account)
   $('exitSymbol').textContent = `${pos.tradingSymbol || pos.securityId} · ${pos.productType} · ${pos.netQty > 0 ? 'LONG' : 'SHORT'} ${avail}`
   $('exitAvailQty').value = avail
   $('exitQty').value = avail
@@ -812,12 +815,53 @@ function openExitModal(pos) {
   onExitOrderTypeChange()
   $('exitError').hidden = true
   $('exitError').textContent = ''
+  $('exitAllConfirm').hidden = true
   $('exitModal').hidden = false
+}
+
+function openExitAllModal(account, positions) {
+  exitPos = null
+  exitPositions = positions // close all mode
+  populateExitAccountSelect(account)
+  $('exitSymbol').textContent = `Closing ALL ${positions.length} position(s) for ${account}`
+  $('exitAvailQty').value = ''
+  $('exitQty').value = ''
+  $('exitQty').max = ''
+  $('exitOrderType').value = 'MARKET'
+  onExitOrderTypeChange()
+  $('exitError').hidden = true
+  $('exitError').textContent = ''
+  $('exitQty').disabled = true
+  $('exitOrderType').disabled = true
+  $('exitPrice').disabled = true
+  $('exitTriggerPrice').disabled = true
+  $('exitAvailQty').hidden = true
+  const availLabel = $('exitAvailQty').previousElementSibling
+  if (availLabel) availLabel.hidden = true
+  $('exitAllConfirm').hidden = false
+  $('exitConfirm').hidden = true
+  $('exitModal').hidden = false
+}
+
+function populateExitAccountSelect(selectedAccount) {
+  const select = $('exitAccount')
+  const accounts = state.config.accounts.map(a => a.label)
+  select.innerHTML = accounts.map(a => `<option value="${a}"${a === selectedAccount ? ' selected' : ''}>${a}</option>`).join('')
 }
 
 function closeExitModal() {
   $('exitModal').hidden = true
+  $('exitQty').disabled = false
+  $('exitOrderType').disabled = false
+  $('exitPrice').disabled = false
+  $('exitTriggerPrice').disabled = false
+  $('exitAvailQty').hidden = false
+  const availLabel = $('exitAvailQty').previousElementSibling
+  if (availLabel) availLabel.hidden = false
+  $('exitAllConfirm').hidden = true
+  $('exitConfirm').hidden = false
   exitPos = null
+  exitPositions = []
 }
 
 function onExitOrderTypeChange() {
@@ -884,6 +928,67 @@ async function confirmExitPosition() {
   } finally {
     btn.disabled = false
     btn.textContent = 'Exit Position'
+  }
+}
+
+async function confirmExitAllPositions() {
+  if (!exitPositions.length) return
+  const btn = $('exitAllConfirm')
+  const account = $('exitAccount').value
+  const type = $('exitOrderType').value
+
+  let price = 0
+  let triggerPrice = undefined
+  if (type === 'LIMIT') {
+    price = Number($('exitPrice').value)
+    if (!(price > 0)) { $('exitError').textContent = 'Enter limit price'; $('exitError').hidden = false; return }
+  } else if (type === 'SL') {
+    triggerPrice = Number($('exitTriggerPrice').value)
+    if (!(triggerPrice > 0)) { $('exitError').textContent = 'Enter trigger price'; $('exitError').hidden = false; return }
+  }
+
+  btn.disabled = true
+  btn.textContent = 'Closing All…'
+
+  const orders = exitPositions.map(pos => {
+    const side = pos.netQty > 0 ? 'SELL' : 'BUY'
+    const qty = Math.abs(pos.netQty || 0)
+    return {
+      transactionType: side,
+      exchangeSegment: pos.exchangeSegment,
+      productType: pos.productType,
+      orderType: type,
+      validity: 'DAY',
+      securityId: String(pos.securityId),
+      quantity: qty,
+      price,
+      triggerPrice,
+      accounts: [pos.account],
+    }
+  })
+
+  try {
+    let allOk = true
+    for (const order of orders) {
+      const out = await api('/api/orders/place', { method: 'POST', body: JSON.stringify({ ...order, confirm: true }) })
+      const res = out.results?.[0]
+      if (!res?.ok) {
+        allOk = false
+        $('exitError').textContent = `${pos.tradingSymbol}: ${res?.error || 'Failed'}`
+        $('exitError').hidden = false
+        break
+      }
+    }
+    if (allOk) {
+      closeExitModal()
+      refreshPositions()
+    }
+  } catch (err) {
+    $('exitError').textContent = err.message
+    $('exitError').hidden = false
+  } finally {
+    btn.disabled = false
+    btn.textContent = 'Close All Positions'
   }
 }
 
@@ -1103,6 +1208,25 @@ function renderPositions(out) {
 
   $('positionsStatus').textContent = `Realized ₹${realized.toFixed(2)} · Unrealized ₹${unrealized.toFixed(2)} · Updated ${new Date(out.at).toLocaleTimeString('en-IN')}`
   $('positionsStatus').className = 'hint'
+  // Build account groups for Close All buttons
+  const accountGroups = {}
+  for (const r of (out.results || [])) {
+    if (!r.ok || !r.positions?.length) continue
+    const openPositions = r.positions.filter(p => Math.abs(p.netQty || 0) > 0)
+    if (openPositions.length) accountGroups[r.label] = openPositions
+  }
+
+  // Add Close All row per account at the end
+  for (const [account, positions] of Object.entries(accountGroups)) {
+    rows.push(`<tr class="close-all-row">
+      <td colspan="9" style="text-align:right;padding:8px 12px;background:rgba(239,68,68,0.08);">
+        <button class="exit-all-btn danger small-btn" type="button" data-account="${esc(account)}" data-pos='${esc(JSON.stringify(positions))}'>
+          Close All (${positions.length} position${positions.length > 1 ? 's' : ''}) for ${account}
+        </button>
+      </td>
+    </tr>`)
+  }
+
   $('positionsBody').innerHTML = rows.length
     ? table(['Account', 'Symbol', 'Product', 'Position', 'Buy avg', 'Sell avg', 'Unrealized', 'Realized', 'P&L', 'Action'], rows.join(''))
     : '<p class="muted small">No positions.</p>'
@@ -1110,6 +1234,13 @@ function renderPositions(out) {
   // Bind exit buttons
   document.querySelectorAll('.exit-btn').forEach(btn => {
     btn.addEventListener('click', () => openExitModal(JSON.parse(btn.dataset.pos)))
+  })
+  document.querySelectorAll('.exit-all-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const account = btn.dataset.account
+      const positions = JSON.parse(btn.dataset.pos)
+      openExitAllModal(account, positions)
+    })
   })
 }
 
@@ -1221,6 +1352,7 @@ $('exitModalClose').addEventListener('click', closeExitModal)
 $('exitCancel').addEventListener('click', closeExitModal)
 $('exitOrderType').addEventListener('change', onExitOrderTypeChange)
 $('exitConfirm').addEventListener('click', confirmExitPosition)
+$('exitAllConfirm').addEventListener('click', confirmExitAllPositions)
 
 $('lotPlus').addEventListener('click', () => {
   const lots = Number($('lots').value) || 1

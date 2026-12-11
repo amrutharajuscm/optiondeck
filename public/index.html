@@ -257,6 +257,10 @@
             <p class="hint" id="exitSymbol"></p>
             <div class="grid">
               <label>
+                <span>Account</span>
+                <select id="exitAccount"></select>
+              </label>
+              <label>
                 <span>Exit Qty</span>
                 <input id="exitQty" type="number" min="1" step="1" />
               </label>
@@ -287,6 +291,7 @@
           <div class="modal-actions">
             <button id="exitCancel" class="ghost" type="button">Cancel</button>
             <button id="exitConfirm" type="button">Exit Position</button>
+            <button id="exitAllConfirm" class="danger" type="button" style="margin-left:auto;">Close All Positions</button>
           </div>
         </div>
       </div>

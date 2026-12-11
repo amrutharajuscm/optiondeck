@@ -719,3 +719,13 @@ button.danger {
 .exit-btn { padding: 6px 10px; font-size: 11px; border-radius: 6px; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); white-space: nowrap; }
 .exit-btn:hover { background: rgba(239,68,68,0.25); }
 
+
+/* ---- close all row ---- */
+.close-all-row td { border-top: 2px solid var(--line) !important; }
+.close-all-row .exit-all-btn { padding: 8px 16px; font-weight: 600; }
+.exit-all-btn { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #fff; border: 0; border-radius: 8px; }
+.exit-all-btn:hover { filter: brightness(1.1); }
+
+/* disabled state for close all mode */
+#exitQty:disabled, #exitOrderType:disabled { opacity: 0.6; cursor: not-allowed; }
+
