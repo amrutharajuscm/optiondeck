@@ -729,3 +729,37 @@ button.danger {
 /* disabled state for close all mode */
 #exitQty:disabled, #exitOrderType:disabled { opacity: 0.6; cursor: not-allowed; }
 
+
+/* ---- log container ---- */
+.log-container {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255,255,255,0.02);
+}
+.log-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.log-row:hover { background: rgba(56,189,248,0.08); }
+.log-row:last-child { border-bottom: none; }
+.log-row .mono { flex: 0 0 140px; font-size: 11px; }
+.log-row .badge { flex: 0 0 70px; font-size: 10px; padding: 3px 8px; }
+.log-row > span:nth-child(3) { flex: 1; min-width: 0; font-size: 12px; }
+.log-row .muted { flex: 0 0 180px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-row .pill { flex: 0 0 100px; font-size: 10px; padding: 3px 8px; text-align: center; }
+.log-container::-webkit-scrollbar { width: 6px; }
+.log-container::-webkit-scrollbar-track { background: transparent; }
+.log-container::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+

@@ -1254,7 +1254,7 @@ function startPositionsAutoRefresh() {
 
 async function refreshLog() {
   try {
-    const out = await api('/api/orders/log?limit=10')
+    const out = await api('/api/orders/log?limit=20')
     const batches = out.batches || []
     if (batches.length === 0) {
       $('log').innerHTML = '<p class="muted small">No batches yet.</p>'
@@ -1266,10 +1266,10 @@ async function refreshLog() {
       const failed = batch.results.filter(r => r.ok === false).length
       const order = batch.order || {}
       return `<button type="button" class="log-row" data-batch="${esc(batch.id)}">
-        <span class="mono small">${esc(new Date(batch.createdAt).toLocaleString())}</span>
+        <span class="mono">${esc(new Date(batch.createdAt).toLocaleString())}</span>
         <span class="badge ${esc(batch.mode)}">${esc(String(batch.mode).toUpperCase())}</span>
         <span>${esc(order.transactionType || '')} ${esc(order.quantity ?? '')} × ${esc(order.securityId || '')}</span>
-        <span class="muted small">${esc(order.exchangeSegment || '')} · ${esc(order.productType || '')}</span>
+        <span class="muted">${esc(order.exchangeSegment || '')} · ${esc(order.productType || '')}</span>
         <span class="pill ${failed ? 'bad' : 'good'}">${ok} ok${failed ? ` · ${failed} failed` : ''}</span>
       </button>`
     }).join('')
