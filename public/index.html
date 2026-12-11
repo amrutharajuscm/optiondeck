@@ -50,11 +50,11 @@
           <div class="grid account-form">
             <label>
               <span>Label</span>
-              <input id="acctLabel" placeholder="me" autocomplete="off" />
+              <input id="acctLabel" value="Amruth" autocomplete="off" />
             </label>
             <label>
               <span>Client ID</span>
-              <input id="acctClientId" inputmode="numeric" placeholder="1000000001" autocomplete="off" />
+              <input id="acctClientId" inputmode="numeric" value="1101569904" autocomplete="off" />
             </label>
             <label class="span-2">
               <span>Dhan access token</span>
@@ -245,6 +245,51 @@
         <p class="hint" id="positionsStatus">Shows positions for selected accounts (or all if none selected). Auto-refreshes every 5s.</p>
         <div id="positionsBody"></div>
       </section>
+
+      <!-- Exit Position Modal -->
+      <div id="exitModal" class="modal" hidden>
+        <div class="modal-content">
+          <div class="modal-head">
+            <h3>Exit Position</h3>
+            <button id="exitModalClose" class="ghost small-btn" type="button">×</button>
+          </div>
+          <div class="modal-body">
+            <p class="hint" id="exitSymbol"></p>
+            <div class="grid">
+              <label>
+                <span>Exit Qty</span>
+                <input id="exitQty" type="number" min="1" step="1" />
+              </label>
+              <label>
+                <span>Available Qty</span>
+                <input id="exitAvailQty" type="number" readonly />
+              </label>
+              <label>
+                <span>Order Type</span>
+                <select id="exitOrderType">
+                  <option value="MARKET">Market</option>
+                  <option value="LIMIT">Limit</option>
+                  <option value="SL">Stop-Loss / Target</option>
+                </select>
+              </label>
+              <label id="exitPriceWrap" hidden>
+                <span>Limit Price</span>
+                <input id="exitPrice" type="number" min="0" step="0.05" />
+              </label>
+              <label id="exitSLWrap" hidden>
+                <span>Trigger Price</span>
+                <input id="exitTriggerPrice" type="number" min="0" step="0.05" />
+                <span class="hint">For Stop-Loss: trigger when price moves against you</span>
+              </label>
+            </div>
+            <p class="hint bad" id="exitError" hidden></p>
+          </div>
+          <div class="modal-actions">
+            <button id="exitCancel" class="ghost" type="button">Cancel</button>
+            <button id="exitConfirm" type="button">Exit Position</button>
+          </div>
+        </div>
+      </div>
 
       <section class="panel">
         <div class="panel-head">

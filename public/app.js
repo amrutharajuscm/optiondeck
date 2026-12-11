@@ -798,6 +798,95 @@ function syncPriceField() {
   $('priceWrap').hidden = $('orderType').value !== 'LIMIT'
 }
 
+// Exit position modal
+let exitPos = null
+
+function openExitModal(pos) {
+  exitPos = pos
+  const avail = Math.abs(pos.netQty || 0)
+  $('exitSymbol').textContent = `${pos.tradingSymbol || pos.securityId} · ${pos.productType} · ${pos.netQty > 0 ? 'LONG' : 'SHORT'} ${avail}`
+  $('exitAvailQty').value = avail
+  $('exitQty').value = avail
+  $('exitQty').max = avail
+  $('exitOrderType').value = 'MARKET'
+  onExitOrderTypeChange()
+  $('exitError').hidden = true
+  $('exitError').textContent = ''
+  $('exitModal').hidden = false
+}
+
+function closeExitModal() {
+  $('exitModal').hidden = true
+  exitPos = null
+}
+
+function onExitOrderTypeChange() {
+  const type = $('exitOrderType').value
+  $('exitPriceWrap').hidden = type !== 'LIMIT'
+  $('exitSLWrap').hidden = type !== 'SL'
+  if (type === 'LIMIT') $('exitPrice').focus()
+  if (type === 'SL') $('exitTriggerPrice').focus()
+}
+
+async function confirmExitPosition() {
+  if (!exitPos) return
+  const btn = $('exitConfirm')
+  const type = $('exitOrderType').value
+  const qty = Number($('exitQty').value)
+  const avail = Number($('exitAvailQty').value)
+
+  if (!qty || qty < 1 || qty > avail) {
+    $('exitError').textContent = `Enter valid qty (1–${avail})`
+    $('exitError').hidden = false
+    return
+  }
+
+  let price = 0
+  let triggerPrice = undefined
+  if (type === 'LIMIT') {
+    price = Number($('exitPrice').value)
+    if (!(price > 0)) { $('exitError').textContent = 'Enter limit price'; $('exitError').hidden = false; return }
+  } else if (type === 'SL') {
+    triggerPrice = Number($('exitTriggerPrice').value)
+    if (!(triggerPrice > 0)) { $('exitError').textContent = 'Enter trigger price'; $('exitError').hidden = false; return }
+  }
+
+  // Determine opposite side to close position
+  const side = exitPos.netQty > 0 ? 'SELL' : 'BUY'
+  const order = {
+    transactionType: side,
+    exchangeSegment: exitPos.exchangeSegment,
+    productType: exitPos.productType,
+    orderType: type,
+    validity: 'DAY',
+    securityId: String(exitPos.securityId),
+    quantity: qty,
+    price,
+    triggerPrice,
+    accounts: [exitPos.account],
+  }
+
+  btn.disabled = true
+  btn.textContent = 'Exiting…'
+  try {
+    const out = await api('/api/orders/place', { method: 'POST', body: JSON.stringify({ ...order, confirm: true }) })
+    const res = out.results?.[0]
+    if (res?.ok) {
+      closeExitModal()
+      refreshPositions()
+    } else {
+      $('exitError').textContent = res?.error || 'Exit failed'
+      $('exitError').hidden = false
+    }
+  } catch (err) {
+    $('exitError').textContent = err.message
+    $('exitError').hidden = false
+  } finally {
+    btn.disabled = false
+    btn.textContent = 'Exit Position'
+  }
+}
+
 function collect() {
   const orderType = $('orderType').value
   const lots = Number($('lots').value) || 1
@@ -992,6 +1081,8 @@ function renderPositions(out) {
     }
     for (const p of (r.positions || [])) {
       const pnl = (p.realizedProfit || 0) + (p.unrealizedProfit || 0)
+      const netQty = Math.abs(p.netQty || 0)
+      const showExit = netQty > 0
       rows.push(`<tr>
         <td>${esc(r.label)}</td>
         <td class="mono small">${esc(p.tradingSymbol || p.securityId)}</td>
@@ -1002,6 +1093,7 @@ function renderPositions(out) {
         <td class="${p.unrealizedProfit > 0 ? 'up' : p.unrealizedProfit < 0 ? 'down' : ''}">${Number(p.unrealizedProfit).toFixed(2)}</td>
         <td class="${p.realizedProfit > 0 ? 'up' : p.realizedProfit < 0 ? 'down' : ''}">${Number(p.realizedProfit).toFixed(2)}</td>
         <td class="${pnl > 0 ? 'up' : pnl < 0 ? 'down' : ''}"><strong>${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}</strong></td>
+        <td>${showExit ? `<button class="exit-btn ghost small-btn" type="button" data-pos='${esc(JSON.stringify({ ...p, account: r.label, accountEnv: r.env }))}'>Exit</button>` : '<span class="muted small">—</span>'}</td>
       </tr>`)
     }
     if (!r.positions?.length) {
@@ -1012,8 +1104,13 @@ function renderPositions(out) {
   $('positionsStatus').textContent = `Realized ₹${realized.toFixed(2)} · Unrealized ₹${unrealized.toFixed(2)} · Updated ${new Date(out.at).toLocaleTimeString('en-IN')}`
   $('positionsStatus').className = 'hint'
   $('positionsBody').innerHTML = rows.length
-    ? table(['Account', 'Symbol', 'Product', 'Position', 'Buy avg', 'Sell avg', 'Unrealized', 'Realized', 'P&L'], rows.join(''))
+    ? table(['Account', 'Symbol', 'Product', 'Position', 'Buy avg', 'Sell avg', 'Unrealized', 'Realized', 'P&L', 'Action'], rows.join(''))
     : '<p class="muted small">No positions.</p>'
+
+  // Bind exit buttons
+  document.querySelectorAll('.exit-btn').forEach(btn => {
+    btn.addEventListener('click', () => openExitModal(JSON.parse(btn.dataset.pos)))
+  })
 }
 
 let positionsTimer = null
@@ -1119,6 +1216,12 @@ $('checkConnection').addEventListener('click', checkConnection)
 $('updateTokenBtn').addEventListener('click', updateToken)
 $('checkTokenBtn').addEventListener('click', checkToken)
 $('saveAccount').addEventListener('click', saveAccount)
+// Exit modal
+$('exitModalClose').addEventListener('click', closeExitModal)
+$('exitCancel').addEventListener('click', closeExitModal)
+$('exitOrderType').addEventListener('change', onExitOrderTypeChange)
+$('exitConfirm').addEventListener('click', confirmExitPosition)
+
 $('lotPlus').addEventListener('click', () => {
   const lots = Number($('lots').value) || 1
   $('lots').value = lots + 1
