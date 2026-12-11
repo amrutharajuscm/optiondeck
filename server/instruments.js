@@ -161,6 +161,12 @@ function expiryLabel(value) {
   return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
+function isExpired(expiryStr) {
+  if (!expiryStr) return true
+  const expiryDate = new Date(String(expiryStr).replace(' ', 'T'))
+  return expiryDate < new Date()
+}
+
 export async function getIndexMeta() {
   const { idx, rows } = await readCsv()
   const underlyings = []
@@ -180,6 +186,9 @@ export async function getIndexMeta() {
 
       const instrument = row[idx.SEM_INSTRUMENT_NAME] || ''
       const expiry = row[idx.SEM_EXPIRY_DATE] || ''
+
+      // Skip expired expiries
+      if (isExpired(expiry)) continue
 
       if (instrument === optInstrument) {
         const entry = expiries.get(expiry) || { value: expiry, label: expiryLabel(expiry), options: 0 }

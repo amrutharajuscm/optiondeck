@@ -100,6 +100,121 @@ function validate(body) {
   }
 }
 
+function validateSuperOrder(body) {
+  const errors = []
+
+  const transactionType = String(body.transactionType || '').toUpperCase()
+  if (!TRANSACTION_TYPES.includes(transactionType)) errors.push('transactionType must be BUY or SELL')
+
+  const exchangeSegment = String(body.exchangeSegment || 'NSE_EQ').toUpperCase()
+  if (!SEGMENTS.includes(exchangeSegment)) errors.push('unsupported exchangeSegment')
+
+  const productType = String(body.productType || 'INTRADAY').toUpperCase()
+  if (!PRODUCTS.includes(productType)) errors.push('unsupported productType')
+
+  const orderType = String(body.orderType || 'LIMIT').toUpperCase()
+  if (!ORDER_TYPES.includes(orderType)) errors.push('orderType must be LIMIT or MARKET')
+
+  const validity = String(body.validity || 'DAY').toUpperCase()
+  if (!VALIDITIES.includes(validity)) errors.push('validity must be DAY or IOC')
+
+  const securityId = String(body.securityId || '').trim()
+  if (!/^\d+$/.test(securityId)) errors.push('securityId must be numeric')
+
+  const quantity = Number(body.quantity)
+  if (!Number.isInteger(quantity) || quantity < 1) errors.push('quantity must be a positive integer')
+  else if (quantity > MAX_QUANTITY) errors.push(`quantity exceeds MAX_QUANTITY (${MAX_QUANTITY})`)
+
+  let price = 0
+  if (orderType === 'LIMIT') {
+    price = Number(body.price)
+    if (!(price > 0)) errors.push('price must be > 0 for LIMIT orders')
+  }
+
+  const targetPrice = Number(body.targetPrice)
+  if (!(targetPrice > 0)) errors.push('targetPrice must be > 0')
+
+  const stopLossPrice = Number(body.stopLossPrice)
+  if (!(stopLossPrice > 0)) errors.push('stopLossPrice must be > 0')
+
+  const trailingJump = Number(body.trailingJump || 0)
+  if (trailingJump < 0) errors.push('trailingJump must be >= 0')
+
+  const accounts = Array.isArray(body.accounts)
+    ? [...new Set(body.accounts.map(String).map(v => v.trim()).filter(Boolean))]
+    : []
+  if (accounts.length === 0) errors.push('select at least one account')
+  const known = accountMap()
+  const unknown = accounts.filter(label => !known.has(label))
+  if (unknown.length) errors.push(`unknown account(s): ${unknown.join(', ')}`)
+
+  return {
+    errors,
+    order: {
+      transactionType,
+      exchangeSegment,
+      productType,
+      orderType,
+      validity,
+      securityId,
+      quantity,
+      price,
+      targetPrice,
+      stopLossPrice,
+      trailingJump,
+      accounts,
+    },
+  }
+}
+
+function buildSuperPrepared(order, batchId) {
+  const known = accountMap()
+  return order.accounts.map(label => {
+    const account = known.get(label)
+    const payload = dhan.buildSuperOrderPayload(account, {
+      ...order,
+      correlationId: sanitizeCorrelation(`${batchId}-${label}`),
+    })
+    return { label, env: dhan.accountEnv(account), payload }
+  })
+}
+
+async function fanOutSuper(prepared) {
+  if (STAGGER_MS > 0) {
+    const results = []
+    for (const item of prepared) {
+      results.push(await placeSuperOne(item))
+      await new Promise(resolve => setTimeout(resolve, STAGGER_MS))
+    }
+    return results
+  }
+  return Promise.all(prepared.map(placeSuperOne))
+}
+
+async function placeSuperOne({ label, payload }) {
+  const started = performance.now()
+  try {
+    const response = await dhan.placeSuperOrder(accountMap().get(label), payload)
+    return {
+      label,
+      ok: true,
+      orderId: response?.orderId ?? null,
+      orderStatus: response?.orderStatus ?? null,
+      latencyMs: Math.round(performance.now() - started),
+      payload,
+    }
+  } catch (err) {
+    return {
+      label,
+      ok: false,
+      error: err.message,
+      errorCode: err.code ?? null,
+      latencyMs: Math.round(performance.now() - started),
+      payload,
+    }
+  }
+}
+
 function buildPrepared(order, batchId) {
   const known = accountMap()
   return order.accounts.map(label => {
@@ -583,6 +698,109 @@ app.post('/api/orders/status', async (req, res) => {
 app.get('/api/orders/log', async (req, res) => {
   const limit = Number(req.query.limit) || 20
   res.json({ batches: await listBatches(limit) })
+})
+
+// Super Order endpoints
+app.post('/api/super-orders/preview', (req, res) => {
+  if (!requireAccounts(res)) return
+  const { errors, order } = validateSuperOrder(req.body || {})
+  if (errors.length) return res.status(400).json({ error: errors.join(' · ') })
+
+  const batchId = `so-${Date.now().toString(36)}`
+  res.json({
+    id: batchId,
+    mode: dhan.getMode(),
+    dryRun: dhan.dryRun(),
+    order,
+    orders: buildSuperPrepared(order, batchId),
+  })
+})
+
+app.post('/api/super-orders/place', async (req, res) => {
+  if (!requireAccounts(res)) return
+  const body = req.body || {}
+  if (body.confirm !== true) {
+    return res.status(400).json({ error: 'confirm: true is required to place super orders' })
+  }
+
+  const { errors, order } = validateSuperOrder(body)
+  if (errors.length) return res.status(400).json({ error: errors.join(' · ') })
+
+  const liveSelected = order.accounts
+    .map(label => accountMap().get(label))
+    .filter(account => dhan.accountEnv(account) === 'live')
+
+  if (liveSelected.length && !dhan.livePlacementAllowed()) {
+    return res.status(403).json({
+      error: `Live super order blocked. ${liveSelected.map(a => a.label).join(', ')} use LIVE tokens. Restart the server with ALLOW_LIVE=true to allow real orders.`,
+      liveAccounts: liveSelected.map(a => a.label),
+    })
+  }
+
+  const batchId = `so-${Date.now().toString(36)}`
+  const createdAt = new Date().toISOString()
+  const mode = dhan.getMode()
+  const prepared = buildSuperPrepared(order, batchId)
+
+  if (dhan.dryRun()) {
+    return res.json({
+      id: batchId,
+      createdAt,
+      mode,
+      dryRun: true,
+      order,
+      results: prepared.map(item => ({
+        label: item.label,
+        ok: null,
+        dryRun: true,
+        payload: item.payload,
+      })),
+    })
+  }
+
+  const results = await fanOutSuper(prepared)
+  const batch = { id: batchId, createdAt, mode, order, results }
+  await appendBatch(batch)
+  res.json(batch)
+})
+
+app.get('/api/super-orders', async (req, res) => {
+  if (!requireAccounts(res)) return
+  const requested = Array.isArray(req.body?.accounts) ? req.body.accounts.map(String) : []
+  const labels = requested.length ? [...new Set(requested)] : ACCOUNTS.map(a => a.label)
+  const known = accountMap()
+
+  const results = await Promise.all(
+    labels.map(async label => {
+      const account = known.get(label)
+      if (!account) return { label, ok: false, error: 'unknown account', orders: [] }
+      try {
+        const raw = await dhan.getSuperOrders(account)
+        const list = Array.isArray(raw) ? raw : (raw?.data || [])
+        return { label, ok: true, orders: list }
+      } catch (err) {
+        return { label, ok: false, error: err.message, code: err.code || null, orders: [] }
+      }
+    })
+  )
+  res.json({ at: new Date().toISOString(), results })
+})
+
+app.put('/api/super-orders/:orderId', async (req, res) => {
+  if (!requireAccounts(res)) return
+  const orderId = req.params.orderId
+  const { label, ...payload } = req.body || {}
+  if (!label) return res.status(400).json({ error: 'label is required' })
+
+  const account = accountMap().get(label)
+  if (!account) return res.status(404).json({ error: `account "${label}" not found` })
+
+  try {
+    const result = await dhan.modifySuperOrder(account, orderId, payload)
+    res.json({ ok: true, result })
+  } catch (err) {
+    res.status(502).json({ error: err.message, code: err.code })
+  }
 })
 
 app.get('/api/instruments/search', async (req, res) => {

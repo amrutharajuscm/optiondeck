@@ -110,6 +110,28 @@ export function buildOrderPayload(account, order) {
   return payload
 }
 
+export function buildSuperOrderPayload(account, order) {
+  const multiplied = Number(order.quantity) * account.quantityMultiplier
+  const quantity = Math.max(1, Math.floor(multiplied))
+
+  const payload = {
+    dhanClientId: account.clientId,
+    correlationId: order.correlationId,
+    transactionType: order.transactionType,
+    exchangeSegment: order.exchangeSegment,
+    productType: order.productType,
+    orderType: order.orderType,
+    validity: order.validity || 'DAY',
+    securityId: String(order.securityId),
+    quantity,
+    price: order.orderType === 'LIMIT' ? Number(order.price) : 0,
+    targetPrice: Number(order.targetPrice),
+    stopLossPrice: Number(order.stopLossPrice),
+    trailingJump: Number(order.trailingJump || 0),
+  }
+  return payload
+}
+
 export const QUOTE_SEGMENTS = ['NSE_EQ', 'NSE_FNO', 'BSE_EQ', 'BSE_FNO', 'MCX_COMM', 'IDX_I']
 
 export async function getQuotes(account, segment, securityIds) {
@@ -146,3 +168,7 @@ export const getIpStatus = account => dhanFetch(account, 'GET', '/ip/getIP')
 export const calculateMargin = (account, payload) => dhanFetch(account, 'POST', '/margincalculator', payload)
 export const getPositions = account => dhanFetch(account, 'GET', '/positions')
 export const setIp = (account, ip) => dhanFetch(account, 'POST', '/ip/setIP', { ip }, { 'client-id': account.clientId })
+
+export const placeSuperOrder = (account, payload) => dhanFetch(account, 'POST', '/super/orders', payload)
+export const getSuperOrders = account => dhanFetch(account, 'GET', '/super/orders')
+export const modifySuperOrder = (account, orderId, payload) => dhanFetch(account, 'PUT', `/super/orders/${encodeURIComponent(orderId)}`, payload)
