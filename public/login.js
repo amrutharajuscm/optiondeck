@@ -77,6 +77,38 @@ function setSignupVisible(visible) {
   $('tabSignup').hidden = !visible
 }
 
+// PWA install prompt (Chrome/Android). iOS uses Share → “Add to Home Screen”.
+let deferredPrompt = null
+const isIOS = /iPad|iPhone|iPod/.test(navigator.platform) || (navigator.userAgent.includes('Mac') && 'ontouchend' in document)
+
+function showInstallBtn() {
+  const btn = $('installBtn')
+  if (!btn) return
+  if (isIOS) {
+    btn.hidden = true
+    return
+  }
+  btn.hidden = !deferredPrompt
+}
+
+async function installApp() {
+  if (!deferredPrompt) return
+  deferredPrompt.prompt()
+  await deferredPrompt.userChoice
+  deferredPrompt = null
+  showInstallBtn()
+}
+
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault()
+  deferredPrompt = event
+  showInstallBtn()
+})
+
+if ($('installBtn')) {
+  $('installBtn').addEventListener('click', installApp)
+}
+
 async function boot() {
   try {
     const status = await (await fetch('/api/auth/status')).json()

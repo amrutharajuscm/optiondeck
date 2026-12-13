@@ -1395,10 +1395,50 @@ document.addEventListener('click', event => {
 })
 
 // PWA: offline shell only; /api responses are never cached by the service worker.
+let deferredPrompt = null
+const isIOS = /iPad|iPhone|iPod/.test(navigator.platform) || (navigator.userAgent.includes('Mac') && 'ontouchend' in document)
+
+function showInstallBtn() {
+  const btn = $('installBtn')
+  const hint = $('iosInstallHint')
+  if (!btn) return
+  if (isIOS) {
+    btn.hidden = true
+    if (hint) hint.hidden = false
+    return
+  }
+  if (deferredPrompt) {
+    btn.hidden = false
+  } else {
+    btn.hidden = true
+  }
+}
+
+async function installApp() {
+  if (!deferredPrompt) return
+  deferredPrompt.prompt()
+  const { outcome } = await deferredPrompt.userChoice
+  deferredPrompt = null
+  showInstallBtn()
+  if (outcome !== 'accepted') {
+    // Silently ignore dismissal — the browser decides when to re-offer.
+  }
+}
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {})
   })
+}
+
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault()
+  deferredPrompt = event
+  showInstallBtn()
+})
+
+if ($('installBtn')) {
+  $('installBtn').addEventListener('click', installApp)
 }
 
 syncPriceField()
