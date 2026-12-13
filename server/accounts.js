@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { dbAll, dbRun } from './db.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -34,7 +35,7 @@ function normalize(list) {
   })
 }
 
-export function loadAccounts() {
+export async function loadAccounts() {
   const inline = process.env.DHAN_ACCOUNTS
   if (inline) {
     let parsed
@@ -46,26 +47,48 @@ export function loadAccounts() {
     return normalize(parsed)
   }
 
-  const file = accountsFilePath()
-  if (!fs.existsSync(file)) {
-    throw new Error(`No accounts configured. Add an account in the web UI or create ${file}.`)
+  const rows = await dbAll(
+    'SELECT label, client_id, access_token, quantity_multiplier, env FROM accounts ORDER BY label',
+  )
+  if (rows.length) {
+    return normalize(rows.map(row => ({
+      label: row.label,
+      clientId: row.client_id,
+      accessToken: row.access_token,
+      quantityMultiplier: row.quantity_multiplier,
+      env: row.env,
+    })))
   }
 
-  let parsed
-  try {
-    parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    throw new Error(`${file} is not valid JSON`)
+  // One-time migration: import a legacy accounts.json into the database.
+  const file = accountsFilePath()
+  if (fs.existsSync(file)) {
+    let parsed
+    try {
+      parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch {
+      throw new Error(`${file} is not valid JSON`)
+    }
+    const migrated = normalize(parsed)
+    await saveAccounts(migrated)
+    return migrated
   }
-  return normalize(parsed)
+
+  throw new Error('No accounts configured. Add an account in the web UI.')
 }
 
-export function saveAccounts(list) {
+export async function saveAccounts(list) {
   if (process.env.DHAN_ACCOUNTS) {
     throw new Error('Accounts are managed by the DHAN_ACCOUNTS env var. Remove it to manage accounts from the UI.')
   }
   const normalized = normalize(list)
-  fs.writeFileSync(accountsFilePath(), JSON.stringify(normalized, null, 2) + '\n')
+  await dbRun('DELETE FROM accounts', [])
+  for (const account of normalized) {
+    await dbRun(
+      "INSERT INTO accounts (label, client_id, access_token, quantity_multiplier, env, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))",
+      [account.label, account.clientId, account.accessToken, account.quantityMultiplier, account.env],
+    )
+  }
   return normalized
 }
 

@@ -5,6 +5,7 @@ import { loadAccounts, saveAccounts, publicAccounts } from './accounts.js'
 import * as dhan from './dhan.js'
 import { appendBatch, listBatches } from './store.js'
 import { searchInstruments, getIndexMeta, getIndexChain } from './instruments.js'
+import { initDb } from './db.js'
 import {
   hasUsers, createUserAuth, verifyUserAuth, createSession, sessionFromRequest,
   setSessionCookie, clearSessionCookie,
@@ -26,10 +27,21 @@ const VALIDITIES = ['DAY', 'IOC']
 
 let ACCOUNTS = []
 let configError = null
-try {
-  ACCOUNTS = loadAccounts()
-} catch (err) {
-  configError = err.message
+let accountsReady = null
+
+// Load accounts (now async, from the database) once per server instance.
+async function ensureAccounts() {
+  if (!accountsReady) {
+    accountsReady = (async () => {
+      try {
+        ACCOUNTS = await loadAccounts()
+        configError = null
+      } catch (err) {
+        configError = err.message
+      }
+    })()
+  }
+  return accountsReady
 }
 
 const accountMap = () => new Map(ACCOUNTS.map(account => [account.label, account]))
@@ -248,18 +260,30 @@ function requireAccounts(res) {
 
 app.use(express.json({ limit: '1mb' }))
 
+// Initialise the database and load accounts for API routes. The static shell
+// (login page, assets) stays available even if storage is temporarily down.
+app.use('/api', async (_req, _res, next) => {
+  try {
+    await initDb()
+    await ensureAccounts()
+    next()
+  } catch (err) {
+    next(err)
+  }
+})
+
 // ---------------------------------------------------------------------------
 // Auth: email + password. First run exposes POST /api/auth/setup to create the
 // login; after that only /api/auth/login works. Sessions are signed HttpOnly
 // cookies; all other /api routes require them.
 // ---------------------------------------------------------------------------
-app.get('/api/auth/status', (_req, res) => {
-  res.json({ hasUsers: hasUsers(), sessionHours: SESSION_TTL_HOURS })
+app.get('/api/auth/status', async (_req, res) => {
+  res.json({ hasUsers: await hasUsers(), sessionHours: SESSION_TTL_HOURS })
 })
 
-app.post('/api/auth/signup', (req, res) => {
+app.post('/api/auth/signup', async (req, res) => {
   try {
-    const user = createUserAuth(req.body?.email, req.body?.password)
+    const user = await createUserAuth(req.body?.email, req.body?.password)
     setSessionCookie(res, createSession(user.email))
     res.json({ ok: true, email: user.email })
   } catch (err) {
@@ -267,12 +291,12 @@ app.post('/api/auth/signup', (req, res) => {
   }
 })
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const gate = loginAllowed(req)
   if (!gate.ok) {
     return res.status(429).json({ error: `Too many failed attempts. Try again in ${Math.ceil(gate.retryAfterSec / 60)} min.` })
   }
-  const user = verifyUserAuth(req.body?.email, req.body?.password)
+  const user = await verifyUserAuth(req.body?.email, req.body?.password)
   if (!user) {
     recordLoginFailure(req)
     return res.status(401).json({ error: 'Wrong email or password' })
@@ -477,7 +501,7 @@ app.post('/api/accounts', async (req, res) => {
   }]
 
   try {
-    ACCOUNTS = saveAccounts(next)
+    ACCOUNTS = await saveAccounts(next)
     configError = null
     res.json({ ok: true, accounts: publicAccounts(ACCOUNTS) })
   } catch (err) {
@@ -485,13 +509,13 @@ app.post('/api/accounts', async (req, res) => {
   }
 })
 
-app.delete('/api/accounts/:label', (req, res) => {
+app.delete('/api/accounts/:label', async (req, res) => {
   const label = decodeURIComponent(req.params.label)
   if (!ACCOUNTS.some(account => account.label === label)) {
     return res.status(404).json({ error: `account "${label}" not found` })
   }
   try {
-    ACCOUNTS = saveAccounts(ACCOUNTS.filter(account => account.label !== label))
+    ACCOUNTS = await saveAccounts(ACCOUNTS.filter(account => account.label !== label))
     configError = null
     res.json({ ok: true, accounts: publicAccounts(ACCOUNTS) })
   } catch (err) {
@@ -958,13 +982,18 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: err?.message || 'Server error' })
 })
 
-app.listen(PORT, HOST, () => {
-  const mode = dhan.getMode()
-  console.log(`Dhan order router on http://${HOST}:${PORT}`)
-  console.log(`Mode: ${mode.toUpperCase()} (${dhan.baseUrl()})`)
-  if (configError) console.log(`Accounts: NOT CONFIGURED — ${configError}`)
-  else console.log(`Accounts: ${ACCOUNTS.length} configured`)
-  if (mode === 'live' && !dhan.livePlacementAllowed()) {
-    console.log('Live placement is BLOCKED until ALLOW_LIVE=true')
-  }
-})
+// When running under Vercel the platform invokes the exported app directly.
+// Locally (and on a VPS) we start a normal HTTP listener.
+if (!process.env.VERCEL) {
+  app.listen(PORT, HOST, () => {
+    const mode = dhan.getMode()
+    console.log(`Dhan order router on http://${HOST}:${PORT}`)
+    console.log(`Mode: ${mode.toUpperCase()} (${dhan.baseUrl()})`)
+    if (configError) console.log(`Accounts: loading…`)
+    if (mode === 'live' && !dhan.livePlacementAllowed()) {
+      console.log('Live placement is BLOCKED until ALLOW_LIVE=true')
+    }
+  })
+}
+
+export default app

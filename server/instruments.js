@@ -1,9 +1,13 @@
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const DATA_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../data')
-const CSV_FILE = path.join(DATA_DIR, 'scrip-master.csv')
+// On serverless the bundle filesystem is read-only; /tmp is the only writable
+// location (per-instance, not shared). Local dev keeps it under ./data.
+const CACHE_DIR = process.env.VERCEL ? os.tmpdir() : DATA_DIR
+const CSV_FILE = path.join(CACHE_DIR, 'scrip-master.csv')
 const CSV_URL = 'https://images.dhan.co/api-data/api-scrip-master.csv'
 const TTL_MS = 24 * 60 * 60 * 1000
 const MAX_RESULTS = 20
@@ -68,21 +72,28 @@ async function readCsv() {
   const now = Date.now()
   if (cache && now - cacheAt < TTL_MS) return cache
 
-  await fs.mkdir(DATA_DIR, { recursive: true })
-
   let content = null
   const stat = await fs.stat(CSV_FILE).catch(() => null)
   if (stat && now - stat.mtimeMs < TTL_MS) {
-    content = await fs.readFile(CSV_FILE, 'utf8')
-  } else {
+    content = await fs.readFile(CSV_FILE, 'utf8').catch(() => null)
+  }
+
+  if (!content) {
     try {
       const res = await fetch(CSV_URL, { signal: AbortSignal.timeout(90000) })
       if (!res.ok) throw new Error(`scrip master download failed (${res.status})`)
       content = await res.text()
-      await fs.writeFile(CSV_FILE, content)
+      // Best-effort disk cache. Failure (e.g. read-only FS) is not fatal.
+      try {
+        await fs.mkdir(CACHE_DIR, { recursive: true })
+        await fs.writeFile(CSV_FILE, content)
+      } catch {
+        // ignore — keep the in-memory copy only
+      }
     } catch (err) {
-      if (!stat) throw new Error(`scrip master unavailable: ${err.message}`)
-      content = await fs.readFile(CSV_FILE, 'utf8')
+      const fallback = await fs.readFile(CSV_FILE, 'utf8').catch(() => null)
+      if (fallback) content = fallback
+      else throw new Error(`scrip master unavailable: ${err.message}`)
     }
   }
 

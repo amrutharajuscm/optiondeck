@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createUser, verifyUser, getUserById, getAllUsers } from './db.js'
+import { createUser, verifyUser, getUserById, countUsers } from './db.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..')
@@ -18,6 +18,13 @@ function loadSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
     return process.env.SESSION_SECRET
   }
+  if (process.env.VERCEL) {
+    // Serverless filesystem is ephemeral/read-only. Without a fixed secret every
+    // cold start invalidates sessions. A random per-instance secret keeps the app
+    // functional but sessions will not survive restarts.
+    console.warn('[auth] SESSION_SECRET is not set. Using an ephemeral secret — set SESSION_SECRET in Vercel env for stable sessions.')
+    return crypto.randomBytes(32).toString('hex')
+  }
   fs.mkdirSync(path.dirname(SECRET_FILE), { recursive: true })
   if (!fs.existsSync(SECRET_FILE)) {
     fs.writeFileSync(SECRET_FILE, crypto.randomBytes(32).toString('hex'), { mode: 0o600 })
@@ -27,12 +34,11 @@ function loadSecret() {
 
 const SECRET = loadSecret()
 
-export function hasUsers() {
-  const users = getAllUsers()
-  return users.length > 0
+export async function hasUsers() {
+  return (await countUsers()) > 0
 }
 
-export function createUserAuth(email, password) {
+export async function createUserAuth(email, password) {
   const clean = normalizeEmail(email)
   if (!EMAIL_RE.test(clean)) throw new Error('Enter a valid email address')
   if (String(password || '').length < MIN_PASSWORD_LENGTH) {
@@ -41,12 +47,12 @@ export function createUserAuth(email, password) {
   return createUser(clean, password)
 }
 
-export function verifyUserAuth(email, password) {
+export async function verifyUserAuth(email, password) {
   const clean = normalizeEmail(email)
   return verifyUser(clean, password)
 }
 
-export function getUser(id) {
+export async function getUser(id) {
   return getUserById(id)
 }
 
@@ -93,12 +99,14 @@ export function sessionFromRequest(req) {
 }
 
 export function setSessionCookie(res, token) {
+  const secure = process.env.VERCEL || process.env.NODE_ENV === 'production'
   res.setHeader('Set-Cookie',
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_HOURS * 3600}`)
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_HOURS * 3600}${secure ? '; Secure' : ''}`)
 }
 
 export function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`)
+  const secure = process.env.VERCEL || process.env.NODE_ENV === 'production'
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`)
 }
 
 const MAX_FAILURES = 8
@@ -106,7 +114,7 @@ const LOCK_MS = 10 * 60 * 1000
 const failures = new Map()
 
 function clientIp(req) {
-  return req.socket?.remoteAddress || 'unknown'
+  return req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown'
 }
 
 export function loginAllowed(req) {
