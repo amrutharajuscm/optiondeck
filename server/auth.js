@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createUser, verifyUser, getUserById, countUsers } from './db.js'
+import { createUser, verifyUser, getUserById, countUsers, setUsername } from './db.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..')
@@ -13,6 +13,16 @@ export const SESSION_COOKIE = 'od_session'
 
 const MIN_PASSWORD_LENGTH = 8
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const USERNAME_RE = /^[a-z0-9._-]{3,32}$/
+
+function normalizeUsername(username) {
+  const clean = String(username || '').trim().toLowerCase()
+  if (!clean) return null
+  if (!USERNAME_RE.test(clean)) {
+    throw new Error('User ID must be 3–32 characters: letters, numbers, dot, underscore or hyphen')
+  }
+  return clean
+}
 
 function loadSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
@@ -38,18 +48,25 @@ export async function hasUsers() {
   return (await countUsers()) > 0
 }
 
-export async function createUserAuth(email, password) {
+export async function createUserAuth(email, password, username) {
   const clean = normalizeEmail(email)
   if (!EMAIL_RE.test(clean)) throw new Error('Enter a valid email address')
   if (String(password || '').length < MIN_PASSWORD_LENGTH) {
     throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
   }
-  return createUser(clean, password)
+  return createUser(clean, password, normalizeUsername(username))
 }
 
-export async function verifyUserAuth(email, password) {
-  const clean = normalizeEmail(email)
+export async function verifyUserAuth(identifier, password) {
+  const clean = String(identifier || '').trim().toLowerCase()
+  if (!clean) return null
   return verifyUser(clean, password)
+}
+
+export async function setUsernameAuth(email, username) {
+  const clean = normalizeEmail(email)
+  if (!clean) throw new Error('Not signed in')
+  return setUsername(clean, normalizeUsername(username))
 }
 
 export async function getUser(id) {

@@ -5,9 +5,9 @@ import { loadAccounts, saveAccounts, publicAccounts } from './accounts.js'
 import * as dhan from './dhan.js'
 import { appendBatch, listBatches } from './store.js'
 import { searchInstruments, getIndexMeta, getIndexChain } from './instruments.js'
-import { initDb } from './db.js'
+import { initDb, getUserByEmail } from './db.js'
 import {
-  hasUsers, createUserAuth, verifyUserAuth, createSession, sessionFromRequest,
+  hasUsers, createUserAuth, verifyUserAuth, setUsernameAuth, createSession, sessionFromRequest,
   setSessionCookie, clearSessionCookie,
   loginAllowed, recordLoginFailure, recordLoginSuccess, SESSION_TTL_HOURS,
 } from './auth.js'
@@ -277,23 +277,37 @@ app.use('/api', async (_req, _res, next) => {
 // login; after that only /api/auth/login works. Sessions are signed HttpOnly
 // cookies; all other /api routes require them.
 // ---------------------------------------------------------------------------
-// Sign-up is only open for the very first account, or when ALLOW_SIGNUP=true.
-// This keeps a public deployment from letting strangers create logins that can
-// place live orders with the stored Dhan tokens.
-const signupOpen = async () => !(await hasUsers()) || String(process.env.ALLOW_SIGNUP).toLowerCase() === 'true'
+// Sign-up is only open for the very first account, when ALLOW_SIGNUP=true, or
+// for people who know the SIGNUP_CODE invite code. This keeps a public
+// deployment from letting strangers create logins that can place live orders
+// with the stored Dhan tokens.
+const signupCode = () => String(process.env.SIGNUP_CODE || '')
+const signupCodeRequired = () => Boolean(signupCode())
+const signupOpen = async () =>
+  !(await hasUsers()) ||
+  String(process.env.ALLOW_SIGNUP).toLowerCase() === 'true' ||
+  Boolean(signupCode())
 
 app.get('/api/auth/status', async (_req, res) => {
-  res.json({ hasUsers: await hasUsers(), signupOpen: await signupOpen(), sessionHours: SESSION_TTL_HOURS })
+  res.json({
+    hasUsers: await hasUsers(),
+    signupOpen: await signupOpen(),
+    signupCodeRequired: signupCodeRequired(),
+    sessionHours: SESSION_TTL_HOURS,
+  })
 })
 
 app.post('/api/auth/signup', async (req, res) => {
   try {
     if (!(await signupOpen())) {
-      return res.status(403).json({ error: 'Sign-up is closed. Ask the owner for access.' })
+      return res.status(403).json({ error: 'Sign-up is closed. Ask the owner for an invite code.' })
     }
-    const user = await createUserAuth(req.body?.email, req.body?.password)
+    if (signupCodeRequired() && String(req.body?.signupCode || '') !== signupCode()) {
+      return res.status(403).json({ error: 'Invalid invite code' })
+    }
+    const user = await createUserAuth(req.body?.email, req.body?.password, req.body?.userId)
     setSessionCookie(res, createSession(user.email))
-    res.json({ ok: true, email: user.email })
+    res.json({ ok: true, email: user.email, username: user.username })
   } catch (err) {
     res.status(400).json({ error: err.message })
   }
@@ -304,14 +318,14 @@ app.post('/api/auth/login', async (req, res) => {
   if (!gate.ok) {
     return res.status(429).json({ error: `Too many failed attempts. Try again in ${Math.ceil(gate.retryAfterSec / 60)} min.` })
   }
-  const user = await verifyUserAuth(req.body?.email, req.body?.password)
+  const user = await verifyUserAuth(req.body?.identifier ?? req.body?.email, req.body?.password)
   if (!user) {
     recordLoginFailure(req)
-    return res.status(401).json({ error: 'Wrong email or password' })
+    return res.status(401).json({ error: 'Wrong email/user ID or password' })
   }
   recordLoginSuccess(req)
   setSessionCookie(res, createSession(user.email))
-  res.json({ ok: true, email: user.email })
+  res.json({ ok: true, email: user.email, username: user.username })
 })
 
 app.post('/api/auth/logout', (_req, res) => {
@@ -327,8 +341,19 @@ app.use('/api', (req, res, next) => {
   next()
 })
 
-app.get('/api/auth/me', (req, res) => {
-  res.json({ email: req.user.email })
+app.get('/api/auth/me', async (req, res) => {
+  const user = await getUserByEmail(req.user.email)
+  res.json({ email: req.user.email, username: user?.username || null })
+})
+
+// Choose or change the user ID used to sign in (email still works too).
+app.post('/api/auth/username', async (req, res) => {
+  try {
+    const username = await setUsernameAuth(req.user.email, req.body?.username)
+    res.json({ ok: true, username })
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
 })
 
 app.get('/api/health', (_req, res) => {

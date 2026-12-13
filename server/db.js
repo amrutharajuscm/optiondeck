@@ -79,6 +79,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     email TEXT NOT NULL UNIQUE,
+    username TEXT,
     password_hash TEXT NOT NULL,
     salt TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -102,11 +103,31 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_batches_created ON order_batches(created_at)`,
 ]
 
+// Additive migrations for databases created before a column existed. Each one
+// is best-effort: "duplicate column name" means it has already been applied.
+const MIGRATIONS = [
+  `ALTER TABLE users ADD COLUMN username TEXT`,
+]
+
+const POST_MIGRATIONS = [
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username COLLATE NOCASE) WHERE username IS NOT NULL`,
+]
+
 export function initDb() {
   if (!initPromise) {
     initPromise = (async () => {
       const d = await driver()
       for (const statement of SCHEMA) {
+        await d.run(statement, [])
+      }
+      for (const statement of MIGRATIONS) {
+        try {
+          await d.run(statement, [])
+        } catch (err) {
+          if (!/duplicate column name/i.test(String(err?.message || ''))) throw err
+        }
+      }
+      for (const statement of POST_MIGRATIONS) {
         await d.run(statement, [])
       }
     })()
@@ -132,25 +153,35 @@ export async function dbRun(sql, args = []) {
 // ---------------------------------------------------------------------------
 // Users
 // ---------------------------------------------------------------------------
-export async function createUser(email, password) {
-  const clean = email.toLowerCase()
+export async function createUser(email, password, username = null) {
+  const clean = normalizeEmail(email)
+  const cleanUser = normalizeUsername(username)
   const existing = await dbGet('SELECT id FROM users WHERE email = ?', [clean])
   if (existing) throw new Error('Email already registered')
+  if (cleanUser) {
+    const taken = await dbGet('SELECT id FROM users WHERE username = ? COLLATE NOCASE', [cleanUser])
+    if (taken) throw new Error('User ID already taken')
+  }
 
   const salt = crypto.randomBytes(16).toString('hex')
   const hash = hashPassword(password, salt, clean)
 
   await dbRun(
-    "INSERT INTO users (email, password_hash, salt, created_at) VALUES (?, ?, ?, datetime('now'))",
-    [clean, hash, salt],
+    "INSERT INTO users (email, username, password_hash, salt, created_at) VALUES (?, ?, ?, ?, datetime('now'))",
+    [clean, cleanUser, hash, salt],
   )
   const row = await dbGet('SELECT id FROM users WHERE email = ?', [clean])
-  return { id: row?.id ?? null, email: clean }
+  return { id: row?.id ?? null, email: clean, username: cleanUser }
 }
 
-export async function verifyUser(email, password) {
-  const clean = email.toLowerCase()
-  const user = await dbGet('SELECT id, email, password_hash, salt FROM users WHERE email = ?', [clean])
+// Sign in with either the email or the chosen user ID (case-insensitive).
+export async function verifyUser(identifier, password) {
+  const clean = String(identifier || '').trim().toLowerCase()
+  if (!clean) return null
+  const user = await dbGet(
+    'SELECT id, email, username, password_hash, salt FROM users WHERE email = ? OR username = ? COLLATE NOCASE',
+    [clean, clean],
+  )
   if (!user) return null
 
   const candidate = Buffer.from(hashPassword(password, user.salt, user.email), 'hex')
@@ -158,15 +189,32 @@ export async function verifyUser(email, password) {
   if (candidate.length !== stored.length || !crypto.timingSafeEqual(candidate, stored)) return null
 
   await dbRun("UPDATE users SET last_login = datetime('now') WHERE id = ?", [user.id])
-  return { id: user.id, email: user.email }
+  return { id: user.id, email: user.email, username: user.username || null }
+}
+
+export async function setUsername(email, username) {
+  const clean = normalizeEmail(email)
+  const cleanUser = String(username || '').trim().toLowerCase()
+  const taken = await dbGet('SELECT id FROM users WHERE username = ? COLLATE NOCASE', [cleanUser])
+  if (taken) {
+    const owner = await dbGet('SELECT email FROM users WHERE id = ?', [taken.id])
+    if (owner?.email !== clean) throw new Error('User ID already taken')
+  }
+  const result = await dbRun('UPDATE users SET username = ? WHERE email = ?', [cleanUser, clean])
+  if (!result.changes) throw new Error('User not found')
+  return cleanUser
 }
 
 export async function getUserById(id) {
-  return dbGet('SELECT id, email, created_at, last_login FROM users WHERE id = ?', [id])
+  return dbGet('SELECT id, email, username, created_at, last_login FROM users WHERE id = ?', [id])
+}
+
+export async function getUserByEmail(email) {
+  return dbGet('SELECT id, email, username, created_at, last_login FROM users WHERE email = ?', [normalizeEmail(email)])
 }
 
 export async function getAllUsers() {
-  return dbAll('SELECT id, email, created_at, last_login FROM users ORDER BY created_at DESC')
+  return dbAll('SELECT id, email, username, created_at, last_login FROM users ORDER BY created_at DESC')
 }
 
 export async function countUsers() {
@@ -181,4 +229,13 @@ export async function deleteUser(id) {
 
 function hashPassword(password, salt, email) {
   return crypto.scryptSync(String(password), `${salt}:${email}`, 64).toString('hex')
+}
+
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase()
+}
+
+function normalizeUsername(username) {
+  const clean = String(username || '').trim().toLowerCase()
+  return clean || null
 }
