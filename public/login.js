@@ -62,11 +62,18 @@ async function handleSubmit(event) {
   }
 }
 
+function setSignupVisible(visible) {
+  $('tabSignup').hidden = !visible
+}
+
 async function boot() {
   try {
     const status = await (await fetch('/api/auth/status')).json()
-    // If no users exist, default to signup mode
-    if (status && status.hasUsers === false) {
+    // Sign-up is only available for the first account (or if the owner enabled
+    // it). Default to it on a fresh install, otherwise show only sign-in.
+    const canSignup = status?.signupOpen !== false
+    setSignupVisible(canSignup)
+    if (status && status.hasUsers === false && canSignup) {
       setMode('signup')
     }
   } catch {

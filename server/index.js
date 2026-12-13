@@ -277,12 +277,20 @@ app.use('/api', async (_req, _res, next) => {
 // login; after that only /api/auth/login works. Sessions are signed HttpOnly
 // cookies; all other /api routes require them.
 // ---------------------------------------------------------------------------
+// Sign-up is only open for the very first account, or when ALLOW_SIGNUP=true.
+// This keeps a public deployment from letting strangers create logins that can
+// place live orders with the stored Dhan tokens.
+const signupOpen = async () => !(await hasUsers()) || String(process.env.ALLOW_SIGNUP).toLowerCase() === 'true'
+
 app.get('/api/auth/status', async (_req, res) => {
-  res.json({ hasUsers: await hasUsers(), sessionHours: SESSION_TTL_HOURS })
+  res.json({ hasUsers: await hasUsers(), signupOpen: await signupOpen(), sessionHours: SESSION_TTL_HOURS })
 })
 
 app.post('/api/auth/signup', async (req, res) => {
   try {
+    if (!(await signupOpen())) {
+      return res.status(403).json({ error: 'Sign-up is closed. Ask the owner for access.' })
+    }
     const user = await createUserAuth(req.body?.email, req.body?.password)
     setSessionCookie(res, createSession(user.email))
     res.json({ ok: true, email: user.email })
