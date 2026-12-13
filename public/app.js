@@ -969,12 +969,14 @@ async function confirmExitAllPositions() {
 
   try {
     let allOk = true
-    for (const order of orders) {
+    for (let i = 0; i < orders.length; i += 1) {
+      const order = orders[i]
+      const pos = exitPositions[i]
       const out = await api('/api/orders/place', { method: 'POST', body: JSON.stringify({ ...order, confirm: true }) })
       const res = out.results?.[0]
       if (!res?.ok) {
         allOk = false
-        $('exitError').textContent = `${pos.tradingSymbol}: ${res?.error || 'Failed'}`
+        $('exitError').textContent = `${pos?.tradingSymbol || pos?.securityId || 'Order'}: ${res?.error || 'Failed'}`
         $('exitError').hidden = false
         break
       }

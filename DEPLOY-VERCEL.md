@@ -39,9 +39,16 @@ Generate a secret: `openssl rand -hex 32`
 
 ## 3. Build settings
 
-- **Framework Preset**: `Express` (or `Other`)
+`vercel.json` already forces `"framework": "express"`, so the project is built as a
+single Express Function instead of a static site.
+
 - **Output Directory**: leave **empty** (do *not* set it to `public` — that makes it a static-only site, which is why `/api/*` used to 404)
 - Root Directory: repository root (where `package.json` and `index.js` live)
+
+> **A push alone does not deploy this project.** The Vercel project is not linked to
+> GitHub (no GitHub deployments are recorded on the repo), so either:
+> - connect the repo once: project → **Settings → Git → Connect Git Repository**, then every push deploys, or
+> - deploy from the CLI: `vercel link` then `vercel --prod`.
 
 Then **Redeploy**.
 
@@ -69,7 +76,7 @@ calling IP to be whitelisted and returns `DH-905 Invalid IP` when it is not. So:
 ### Cold starts and the scrip master
 The Dhan scrip master CSV (~28 MB) is downloaded on the first option-chain request
 and cached in `/tmp` per warm instance (best-effort). The first request after a
-cold start can take several seconds; `maxDuration` is set to 60s in `vercel.json`.
+cold start can take several seconds. Vercel's Fluid compute default function duration is 300s, which is enough.
 
 ### Static assets
 Vercel serves `public/` from its CDN and ignores `express.static()`. The
