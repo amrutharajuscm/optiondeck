@@ -61,9 +61,7 @@ Then **Redeploy**.
 
 Open the app → Sign up / Sign in → **Add or update account** → paste Client ID + access token. The token is stored in Turso and never returned to the browser.
 
-Sign-up is **closed after the first account** so strangers cannot create logins that
-can place live orders. To deliberately allow more accounts, set `ALLOW_SIGNUP=true`
-in the Vercel environment.
+Sign-in accepts **email or user ID** (the user ID is chosen at sign-up). Sign-up is **closed after the first account** so strangers cannot create logins that can place live orders. To deliberately allow more accounts, set `ALLOW_SIGNUP=true` in the Vercel environment (optionally with `SIGNUP_CODE` for an invite code).
 
 ---
 

@@ -31,6 +31,9 @@ function setMode(newMode) {
   $('tabSignup').setAttribute('aria-selected', !isLogin)
 
   $('confirmWrap').hidden = isLogin
+  $('userIdWrap').hidden = isLogin
+  const scWrap = $('signupCodeWrap')
+  if (scWrap) scWrap.hidden = isLogin
   $('submitBtn').textContent = isLogin ? 'Sign in' : 'Create account'
   $('loginTitle').textContent = isLogin ? 'Welcome back' : 'Create your account'
   $('loginSub').textContent = isLogin
@@ -44,7 +47,7 @@ async function handleSubmit(event) {
   event.preventDefault()
   showError('')
 
-  const email = $('email').value.trim()
+  const identifier = $('email').value.trim()
   const password = $('password').value
 
   if (mode === 'signup') {
@@ -52,10 +55,18 @@ async function handleSubmit(event) {
       showError('Passwords do not match')
       return
     }
+    const userId = $('userId').value.trim()
+    if (userId && !/^[a-z0-9._-]{3,32}$/.test(userId.toLowerCase())) {
+      showError('User ID must be 3–32 characters: letters, numbers, dot, underscore or hyphen')
+      return
+    }
   }
 
   try {
-    await post(mode === 'login' ? '/api/auth/login' : '/api/auth/signup', { email, password })
+    const body = mode === 'login'
+      ? { identifier, password }
+      : { email: identifier, password, userId: $('userId').value.trim(), signupCode: $('signupCode').value.trim() }
+    await post(mode === 'login' ? '/api/auth/login' : '/api/auth/signup', body)
     window.location.href = '/'
   } catch (err) {
     showError(err.message)
@@ -73,6 +84,15 @@ async function boot() {
     // it). Default to it on a fresh install, otherwise show only sign-in.
     const canSignup = status?.signupOpen !== false
     setSignupVisible(canSignup)
+
+    if (canSignup && status?.signupCodeRequired) {
+      const wrap = document.createElement('label')
+      wrap.id = 'signupCodeWrap'
+      wrap.hidden = true
+      wrap.innerHTML = '<span>Invite code</span><input id="signupCode" type="text" placeholder="code" autocomplete="off" />'
+      $('loginForm').appendChild(wrap)
+    }
+
     if (status && status.hasUsers === false && canSignup) {
       setMode('signup')
     }

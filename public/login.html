@@ -26,8 +26,8 @@
 
         <form id="loginForm" class="login-form" autocomplete="on">
           <label>
-            <span>Email</span>
-            <input id="email" type="email" required placeholder="you@example.com" autocomplete="username" />
+            <span>Email or user ID</span>
+            <input id="email" type="text" required placeholder="you@example.com or amrutharaju" autocomplete="username" />
           </label>
           <label>
             <span>Password</span>
@@ -36,6 +36,10 @@
           <label id="confirmWrap" hidden>
             <span>Confirm password</span>
             <input id="confirm" type="password" minlength="8" placeholder="••••••••" autocomplete="new-password" />
+          </label>
+          <label id="userIdWrap" hidden>
+            <span>User ID (choose sign-in name)</span>
+            <input id="userId" type="text" minlength="3" placeholder="amrutharaju" autocomplete="new-username" />
           </label>
 
           <p id="loginError" class="hint bad" hidden></p>
