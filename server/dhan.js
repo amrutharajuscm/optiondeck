@@ -41,14 +41,20 @@ export class DhanError extends Error {
 async function dhanFetch(account, method, endpoint, body, extraHeaders = {}) {
   let res
   try {
+    // HTTP headers must be latin-1 / ASCII. Sanitize any header value that
+    // might contain non-ASCII characters (e.g. ₹ in a copy-pasted token).
+    const safeHeaders = {}
+    for (const [key, value] of Object.entries({
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'access-token': account.accessToken,
+      ...extraHeaders,
+    })) {
+      safeHeaders[key] = String(value ?? '').replace(/[^\x00-\x7F]/g, '')
+    }
     res = await fetch(`${baseUrlFor(account)}${endpoint}`, {
       method,
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'access-token': account.accessToken,
-        ...extraHeaders,
-      },
+      headers: safeHeaders,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(20000),
     })

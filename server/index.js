@@ -25,6 +25,17 @@ const PRODUCTS = ['CNC', 'INTRADAY', 'MARGIN', 'MTF']
 const ORDER_TYPES = ['LIMIT', 'MARKET']
 const VALIDITIES = ['DAY', 'IOC']
 
+// Access tokens must be pure ASCII — HTTP headers reject non-latin-1 bytes
+// (e.g. ₹ = 8377) with a cryptic "ByteString" error. Catch it early.
+function validateAccessToken(token) {
+  for (let i = 0; i < token.length; i++) {
+    if (token.charCodeAt(i) > 127) {
+      return false
+    }
+  }
+  return true
+}
+
 let ACCOUNTS = []
 let configError = null
 let accountsReady = null
@@ -463,6 +474,9 @@ app.post('/api/accounts/connect', async (req, res) => {
 
   if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Client ID must be numeric' })
   if (accessToken.length < 20) return res.status(400).json({ error: 'Paste the access token to check the connection' })
+  if (!validateAccessToken(accessToken)) {
+    return res.status(400).json({ error: 'Access token contains invalid characters. Copy it again from Dhan Web — no ₹ symbol or hidden characters.' })
+  }
 
   const account = { label: label || 'check', clientId, accessToken, quantityMultiplier: 1 }
 
@@ -505,6 +519,9 @@ app.post('/api/accounts', async (req, res) => {
 
   if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Client ID must be numeric' })
   if (accessToken.length < 20) return res.status(400).json({ error: 'Paste the Dhan access token' })
+  if (!validateAccessToken(accessToken)) {
+    return res.status(400).json({ error: 'Access token contains invalid characters. Copy it again from Dhan Web — no ₹ symbol or hidden characters.' })
+  }
 
   let env = String(body.env || existing?.env || '').toLowerCase()
   if (env !== 'live' && env !== 'sandbox') {
