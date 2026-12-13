@@ -1,0 +1,27 @@
+[Unit]
+Description=OptionDeck multi-account order router
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=optiondeck
+Group=optiondeck
+WorkingDirectory=/opt/optiondeck
+EnvironmentFile=/opt/optiondeck/.env
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=15
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/optiondeck/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
