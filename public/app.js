@@ -234,25 +234,35 @@ function selectAll(on) {
   renderAccounts()
 }
 
+function credentialToken() {
+  return $('acctToken').value.trim() || $('acctApiKey').value.trim()
+}
+
+function clearCredentialFields() {
+  $('acctToken').value = ''
+  $('acctApiKey').value = ''
+}
+
 async function saveAccount() {
+  const token = credentialToken()
   const payload = {
     label: $('acctLabel').value.trim(),
     clientId: $('acctClientId').value.trim(),
-    accessToken: $('acctToken').value.trim(),
+    accessToken: token,
     quantityMultiplier: Number($('acctMultiplier').value) || 1,
   }
   if (!payload.label) return setFormStatus('Enter a label (e.g. "me" or "friend").', 'bad')
   if (!/^\d+$/.test(payload.clientId)) return setFormStatus('Client ID must be numeric.', 'bad')
 
   const existing = state.config.accounts.find(a => a.label === payload.label)
-  if (!payload.accessToken && !existing) return setFormStatus('Paste the Dhan access token for a new account.', 'bad')
+  if (!payload.accessToken && !existing) return setFormStatus('Paste a Dhan access token or API key for a new account.', 'bad')
   if (state.lastEnv) payload.env = state.lastEnv
 
   const button = $('saveAccount')
   button.disabled = true
   try {
     await api('/api/accounts', { method: 'POST', body: JSON.stringify(payload) })
-    $('acctToken').value = ''
+    clearCredentialFields()
     state.selected.add(payload.label)
     await reloadConfig()
     setFormStatus(`Saved "${payload.label}".`, 'good')
@@ -265,10 +275,10 @@ async function saveAccount() {
 
 async function updateToken() {
   const label = $('acctLabel').value.trim()
-  const token = $('acctToken').value.trim()
+  const token = credentialToken()
   if (!label) return setFormStatus('Enter the account label first.', 'bad')
-  if (!token) return setFormStatus('Paste the new access token.', 'bad')
-  if (token.length < 20) return setFormStatus('Token looks too short.', 'bad')
+  if (!token) return setFormStatus('Paste the new access token or API key.', 'bad')
+  if (token.length < 20) return setFormStatus('Token/key looks too short.', 'bad')
 
   const button = $('updateTokenBtn')
   button.disabled = true
@@ -276,7 +286,7 @@ async function updateToken() {
   try {
     const payload = { label, accessToken: token, clientId: $('acctClientId').value.trim() }
     await api('/api/accounts', { method: 'POST', body: JSON.stringify(payload) })
-    $('acctToken').value = ''
+    clearCredentialFields()
     await reloadConfig()
     setFormStatus(`Token updated for "${label}".`, 'good')
   } catch (err) {
@@ -290,10 +300,10 @@ async function updateToken() {
 async function checkToken() {
   const label = $('acctLabel').value.trim()
   const clientId = $('acctClientId').value.trim()
-  const token = $('acctToken').value.trim()
+  const token = credentialToken()
   if (!label) return setFormStatus('Enter the account label first.', 'bad')
   if (!clientId) return setFormStatus('Enter the Client ID.', 'bad')
-  if (!token) return setFormStatus('Paste the access token to check.', 'bad')
+  if (!token) return setFormStatus('Paste an access token or API key to check.', 'bad')
 
   const button = $('checkTokenBtn')
   button.disabled = true
@@ -332,7 +342,7 @@ async function checkConnection() {
   const payload = {
     label: $('acctLabel').value.trim(),
     clientId: $('acctClientId').value.trim(),
-    accessToken: $('acctToken').value.trim(),
+    accessToken: credentialToken(),
   }
   const button = $('checkConnection')
   button.disabled = true

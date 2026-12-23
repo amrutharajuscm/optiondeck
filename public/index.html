@@ -78,6 +78,10 @@
                 <button id="checkTokenBtn" class="ghost small-btn" type="button">Check Token</button>
               </span>
             </label>
+            <label class="span-2">
+              <span>Dhan API key (alternative credential)</span>
+              <input id="acctApiKey" type="password" placeholder="paste API key — used if access token is blank" autocomplete="off" />
+            </label>
             <label>
               <span>Qty multiplier</span>
               <input id="acctMultiplier" type="number" min="0.1" step="0.5" value="1" />
@@ -91,7 +95,7 @@
               <button id="saveAccount" type="button">Save account</button>
             </div>
           </div>
-          <p class="hint" id="accountFormStatus">Tokens are stored only on this machine in accounts.json and never sent back to the browser.</p>
+          <p class="hint" id="accountFormStatus">Use either the access token or the API key field. Credentials are stored in your private workspace and never sent back to the browser.</p>
         </details>
       </section>
 

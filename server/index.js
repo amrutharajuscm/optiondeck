@@ -548,10 +548,10 @@ app.post('/api/accounts/connect', async (req, res) => {
   const label = String(body.label || '').trim()
   const existing = label ? await (await import('./accounts.js')).getAccount(req.user.id, label) : null
   const clientId = String(body.clientId || existing?.clientId || '').trim()
-  const accessToken = String(body.accessToken || '').trim() || existing?.accessToken || ''
+  const accessToken = String(body.accessToken || body.apiKey || '').trim() || existing?.accessToken || ''
 
   if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Client ID must be numeric' })
-  if (accessToken.length < 20) return res.status(400).json({ error: 'Paste the access token to check the connection' })
+  if (accessToken.length < 20) return res.status(400).json({ error: 'Paste the access token or API key to check the connection' })
   if (!validateAccessToken(accessToken)) {
     return res.status(400).json({ error: 'Access token contains invalid characters. Copy it again from Dhan Web — no ₹ symbol or hidden characters.' })
   }
@@ -589,7 +589,7 @@ app.post('/api/accounts', async (req, res) => {
   const body = req.body || {}
   const label = String(body.label || '').trim()
   const clientId = String(body.clientId || '').trim()
-  const accessToken = String(body.accessToken || '').trim()
+  const accessToken = String(body.accessToken || body.apiKey || '').trim()
   const quantityMultiplier = body.quantityMultiplier === '' || body.quantityMultiplier === undefined
     ? 1
     : Number(body.quantityMultiplier)
@@ -600,9 +600,9 @@ app.post('/api/accounts', async (req, res) => {
     return res.status(400).json({ error: 'label must be 1-40 chars (letters, numbers, space, dot, underscore, dash)' })
   }
   if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'clientId must be numeric' })
-  if (accessToken.length < 20) return res.status(400).json({ error: 'accessToken looks too short' })
+  if (accessToken.length < 20) return res.status(400).json({ error: 'Access token / API key looks too short' })
   if (!validateAccessToken(accessToken)) {
-    return res.status(400).json({ error: 'accessToken contains invalid characters (non-ASCII). Copy the raw token from Dhan Web — do not include the ₹ symbol or any hidden characters.' })
+    return res.status(400).json({ error: 'Access token / API key contains invalid characters (non-ASCII). Copy the raw credential from Dhan Web — do not include the ₹ symbol or any hidden characters.' })
   }
   if (!Number.isFinite(quantityMultiplier) || quantityMultiplier <= 0) {
     return res.status(400).json({ error: 'quantityMultiplier must be > 0' })
