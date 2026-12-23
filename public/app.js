@@ -1809,6 +1809,7 @@ $('refreshQuotes').addEventListener('click', () => {
   loadQuotes({ manual: true })
 })
 $('acctToken').addEventListener('input', () => { state.lastEnv = null })
+$('acctApiKey').addEventListener('input', () => { state.lastEnv = null })
 $('manualSearch').addEventListener('input', onManualInput)
 $('expirySelect').addEventListener('change', refreshChain)
 $('indexType').addEventListener('change', refreshChain)
