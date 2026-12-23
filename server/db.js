@@ -82,31 +82,46 @@ const SCHEMA = [
     username TEXT,
     password_hash TEXT NOT NULL,
     salt TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    status TEXT NOT NULL DEFAULT 'pending',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    last_login TEXT
+    last_login TEXT,
+    approved_at TEXT,
+    approved_by INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)`,
-  `CREATE TABLE IF NOT EXISTS accounts (
-    label TEXT PRIMARY KEY,
+  // Per-user accounts. Primary key is (user_id, label) so each user has an
+  // isolated workspace and cannot see another user's Dhan tokens.
+  `CREATE TABLE IF NOT EXISTS user_accounts (
+    user_id INTEGER NOT NULL,
+    label TEXT NOT NULL,
     client_id TEXT NOT NULL,
     access_token TEXT NOT NULL,
     quantity_multiplier REAL NOT NULL DEFAULT 1,
     env TEXT NOT NULL DEFAULT 'sandbox',
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, label)
   )`,
-  `CREATE TABLE IF NOT EXISTS order_batches (
+  `CREATE INDEX IF NOT EXISTS idx_user_accounts_user ON user_accounts(user_id)`,
+  // Per-user order batches.
+  `CREATE TABLE IF NOT EXISTS user_order_batches (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
     id TEXT NOT NULL UNIQUE,
     payload TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_batches_created ON order_batches(created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_user_batches_user ON user_order_batches(user_id, created_at)`,
 ]
 
 // Additive migrations for databases created before a column existed. Each one
 // is best-effort: "duplicate column name" means it has already been applied.
 const MIGRATIONS = [
   `ALTER TABLE users ADD COLUMN username TEXT`,
+  `ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'`,
+  `ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'pending'`,
+  `ALTER TABLE users ADD COLUMN approved_at TEXT`,
+  `ALTER TABLE users ADD COLUMN approved_by INTEGER`,
 ]
 
 const POST_MIGRATIONS = [
@@ -130,9 +145,88 @@ export function initDb() {
       for (const statement of POST_MIGRATIONS) {
         await d.run(statement, [])
       }
+      await runDataMigrations(d)
     })()
   }
   return initPromise
+}
+
+async function tableExists(d, name) {
+  const row = await d.get("SELECT name FROM sqlite_master WHERE type='table' AND name=?", [name])
+  return Boolean(row?.name)
+}
+
+async function columnExists(d, table, column) {
+  // PRAGMA table_info is supported by both better-sqlite3 and libSQL.
+  const rows = await d.all(`PRAGMA table_info(${table})`, [])
+  return rows.some(r => String(r.name).toLowerCase() === column.toLowerCase())
+}
+
+async function runDataMigrations(d) {
+  // 1) Users: ensure there is an admin and the owner is not locked out.
+  //    - If no admin exists, promote the earliest user (the owner) to admin+approved.
+  //    - Pre-approval-migration DBs added role/status columns with defaults
+  //      ('user'/'pending') for existing rows; we detect that case by the
+  //      absence of any admin and promote only the first user.
+  //    - Other users remain pending unless already approved (new signups must
+  //      be explicitly approved by admin).
+  const users = await d.all('SELECT id, role, status FROM users ORDER BY id ASC', [])
+  if (users.length > 0) {
+    const hasAdmin = users.some(u => u.role === 'admin')
+    const first = users[0]
+    if (!hasAdmin) {
+      await d.run(
+        "UPDATE users SET role='admin', status='approved', approved_at=COALESCE(approved_at, datetime('now')) WHERE id=?",
+        [first.id],
+      )
+    } else {
+      await d.run("UPDATE users SET role='admin' WHERE id=? AND (role IS NULL OR role='')", [first.id])
+    }
+    await d.run("UPDATE users SET status='approved' WHERE status IS NULL OR status=''", [])
+    // If this DB predates approval columns (everyone defaulted to pending/user,
+    // no approved users at all), approve only the first/admin to avoid owner lockout.
+    // Do NOT mass-approve everyone: that would defeat the new approval requirement.
+  }
+
+  // 2) Accounts: migrate legacy global `accounts` table into per-user `user_accounts`.
+  if (await tableExists(d, 'accounts')) {
+    const hasUserId = await columnExists(d, 'accounts', 'user_id')
+    const adminId = users[0]?.id ?? null
+    const legacy = await d.all('SELECT label, client_id, access_token, quantity_multiplier, env, updated_at FROM accounts', [])
+    if (adminId && legacy.length > 0) {
+      for (const row of legacy) {
+        await d.run(
+          "INSERT OR IGNORE INTO user_accounts (user_id,label,client_id,access_token,quantity_multiplier,env,updated_at) VALUES (?,?,?,?,?,?,?)",
+          [adminId, row.label, row.client_id, row.access_token, row.quantity_multiplier ?? 1, row.env || 'sandbox', row.updated_at || new Date().toISOString()],
+        )
+      }
+    }
+    // Drop legacy table only after successful copy (or if it was empty).
+    // Keep it around when there is no admin user yet (no users) to avoid data loss.
+    if (adminId || legacy.length === 0) {
+      await d.run('DROP TABLE IF EXISTS accounts', [])
+    } else if (!hasUserId) {
+      // No users yet but legacy rows exist: add user_id column so we can backfill later.
+      try { await d.run('ALTER TABLE accounts ADD COLUMN user_id INTEGER', []) } catch {}
+    }
+  }
+
+  // 3) Order batches: migrate legacy global `order_batches` into per-user table.
+  if (await tableExists(d, 'order_batches')) {
+    const adminId = users[0]?.id ?? null
+    const legacy = await d.all('SELECT id, payload, created_at FROM order_batches ORDER BY seq ASC', [])
+    if (adminId && legacy.length > 0) {
+      for (const row of legacy) {
+        await d.run(
+          'INSERT OR IGNORE INTO user_order_batches (user_id,id,payload,created_at) VALUES (?,?,?,?)',
+          [adminId, row.id, row.payload, row.created_at || new Date().toISOString()],
+        )
+      }
+    }
+    if (adminId || legacy.length === 0) {
+      await d.run('DROP TABLE IF EXISTS order_batches', [])
+    }
+  }
 }
 
 export async function dbAll(sql, args = []) {
@@ -163,15 +257,22 @@ export async function createUser(email, password, username = null) {
     if (taken) throw new Error('User ID already taken')
   }
 
+  // First user becomes the admin and is auto-approved. Everyone else starts as
+  // a pending regular user and must be approved by an admin before they can log in.
+  const existingCount = await countUsers()
+  const role = existingCount === 0 ? 'admin' : 'user'
+  const status = existingCount === 0 ? 'approved' : 'pending'
+  const approvedAt = existingCount === 0 ? new Date().toISOString() : null
+
   const salt = crypto.randomBytes(16).toString('hex')
   const hash = hashPassword(password, salt, clean)
 
   await dbRun(
-    "INSERT INTO users (email, username, password_hash, salt, created_at) VALUES (?, ?, ?, ?, datetime('now'))",
-    [clean, cleanUser, hash, salt],
+    "INSERT INTO users (email, username, password_hash, salt, role, status, created_at, approved_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'), ?)",
+    [clean, cleanUser, hash, salt, role, status, approvedAt],
   )
-  const row = await dbGet('SELECT id FROM users WHERE email = ?', [clean])
-  return { id: row?.id ?? null, email: clean, username: cleanUser }
+  const row = await dbGet('SELECT id, role, status FROM users WHERE email = ?', [clean])
+  return { id: row?.id ?? null, email: clean, username: cleanUser, role: row?.role || role, status: row?.status || status }
 }
 
 // Sign in with either the email or the chosen user ID (case-insensitive).
@@ -179,7 +280,7 @@ export async function verifyUser(identifier, password) {
   const clean = String(identifier || '').trim().toLowerCase()
   if (!clean) return null
   const user = await dbGet(
-    'SELECT id, email, username, password_hash, salt FROM users WHERE email = ? OR username = ? COLLATE NOCASE',
+    'SELECT id, email, username, password_hash, salt, role, status FROM users WHERE email = ? OR username = ? COLLATE NOCASE',
     [clean, clean],
   )
   if (!user) return null
@@ -188,8 +289,20 @@ export async function verifyUser(identifier, password) {
   const stored = Buffer.from(user.password_hash, 'hex')
   if (candidate.length !== stored.length || !crypto.timingSafeEqual(candidate, stored)) return null
 
+  const status = user.status || 'approved'
+  if (status === 'pending') {
+    const err = new Error('Your account is pending admin approval.')
+    err.code = 'PENDING_APPROVAL'
+    throw err
+  }
+  if (status === 'rejected' || status === 'disabled') {
+    const err = new Error('Your account is not approved. Contact the admin.')
+    err.code = 'ACCOUNT_DISABLED'
+    throw err
+  }
+
   await dbRun("UPDATE users SET last_login = datetime('now') WHERE id = ?", [user.id])
-  return { id: user.id, email: user.email, username: user.username || null }
+  return { id: user.id, email: user.email, username: user.username || null, role: user.role || 'user', status }
 }
 
 export async function setUsername(email, username) {
@@ -206,15 +319,19 @@ export async function setUsername(email, username) {
 }
 
 export async function getUserById(id) {
-  return dbGet('SELECT id, email, username, created_at, last_login FROM users WHERE id = ?', [id])
+  return dbGet('SELECT id, email, username, role, status, created_at, last_login, approved_at FROM users WHERE id = ?', [id])
 }
 
 export async function getUserByEmail(email) {
-  return dbGet('SELECT id, email, username, created_at, last_login FROM users WHERE email = ?', [normalizeEmail(email)])
+  return dbGet('SELECT id, email, username, role, status, created_at, last_login, approved_at FROM users WHERE email = ?', [normalizeEmail(email)])
 }
 
 export async function getAllUsers() {
-  return dbAll('SELECT id, email, username, created_at, last_login FROM users ORDER BY created_at DESC')
+  return dbAll('SELECT id, email, username, role, status, created_at, last_login, approved_at FROM users ORDER BY created_at DESC')
+}
+
+export async function listPendingUsers() {
+  return dbAll("SELECT id, email, username, role, status, created_at FROM users WHERE status = 'pending' ORDER BY created_at ASC")
 }
 
 export async function countUsers() {
@@ -224,6 +341,26 @@ export async function countUsers() {
 
 export async function deleteUser(id) {
   const result = await dbRun('DELETE FROM users WHERE id = ?', [id])
+  return result.changes > 0
+}
+
+export async function approveUser(id, adminId) {
+  const result = await dbRun(
+    "UPDATE users SET status='approved', approved_at=datetime('now'), approved_by=? WHERE id=? AND status!='approved'",
+    [adminId ?? null, id],
+  )
+  return result.changes > 0
+}
+
+export async function rejectUser(id) {
+  const result = await dbRun("UPDATE users SET status='rejected' WHERE id=?", [id])
+  return result.changes > 0
+}
+
+export async function setUserStatus(id, status) {
+  const allowed = ['approved', 'pending', 'rejected', 'disabled']
+  if (!allowed.includes(status)) throw new Error('invalid status')
+  const result = await dbRun('UPDATE users SET status=? WHERE id=?', [status, id])
   return result.changes > 0
 }
 
@@ -238,4 +375,65 @@ function normalizeEmail(email) {
 function normalizeUsername(username) {
   const clean = String(username || '').trim().toLowerCase()
   return clean || null
+}
+
+// ---------------------------------------------------------------------------
+// Per-user accounts (Dhan credentials)
+// ---------------------------------------------------------------------------
+export async function listUserAccounts(userId) {
+  return dbAll(
+    'SELECT label, client_id, access_token, quantity_multiplier, env, updated_at FROM user_accounts WHERE user_id=? ORDER BY label',
+    [userId],
+  )
+}
+
+export async function getUserAccount(userId, label) {
+  return dbGet(
+    'SELECT label, client_id, access_token, quantity_multiplier, env, updated_at FROM user_accounts WHERE user_id=? AND label=?',
+    [userId, label],
+  )
+}
+
+export async function upsertUserAccount(userId, account) {
+  await dbRun(
+    `INSERT INTO user_accounts (user_id,label,client_id,access_token,quantity_multiplier,env,updated_at)
+     VALUES (?,?,?,?,?,?,datetime('now'))
+     ON CONFLICT(user_id,label) DO UPDATE SET
+       client_id=excluded.client_id,
+       access_token=excluded.access_token,
+       quantity_multiplier=excluded.quantity_multiplier,
+       env=excluded.env,
+       updated_at=datetime('now')`,
+    [userId, account.label, account.clientId, account.accessToken, account.quantityMultiplier ?? 1, account.env || 'sandbox'],
+  )
+}
+
+export async function deleteUserAccount(userId, label) {
+  const result = await dbRun('DELETE FROM user_accounts WHERE user_id=? AND label=?', [userId, label])
+  return result.changes > 0
+}
+
+// ---------------------------------------------------------------------------
+// Per-user order batches
+// ---------------------------------------------------------------------------
+export async function insertUserBatch(userId, batch) {
+  await dbRun(
+    'INSERT INTO user_order_batches (user_id, id, payload, created_at) VALUES (?, ?, ?, ?)',
+    [userId, batch.id, JSON.stringify(batch), batch.createdAt || new Date().toISOString()],
+  )
+  await dbRun(
+    `DELETE FROM user_order_batches WHERE user_id=? AND seq NOT IN (
+       SELECT seq FROM user_order_batches WHERE user_id=? ORDER BY seq DESC LIMIT 200
+     )`,
+    [userId, userId],
+  )
+}
+
+export async function listUserBatches(userId, limit = 20) {
+  const n = Math.max(1, Math.min(Number(limit) || 20, 200))
+  const rows = await dbAll(
+    'SELECT payload FROM user_order_batches WHERE user_id=? ORDER BY seq DESC LIMIT ?',
+    [userId, n],
+  )
+  return rows.map(r => { try { return JSON.parse(r.payload) } catch { return null } }).filter(Boolean)
 }

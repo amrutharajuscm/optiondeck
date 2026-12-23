@@ -66,12 +66,59 @@ function setFormStatus(text, kind = '') {
 async function loadUser() {
   try {
     const me = await api('/api/auth/me')
-    const firstName = me.email.split('@')[0].split('.')[0]
-    $('userName').textContent = firstName.charAt(0).toUpperCase() + firstName.slice(1)
-    $('welcomeTitle').textContent = `Welcome, ${firstName.charAt(0).toUpperCase() + firstName.slice(1)}`
+    const firstName = (me.username || me.email.split('@')[0].split('.')[0] || 'User')
+    const nice = firstName.charAt(0).toUpperCase() + firstName.slice(1)
+    $('userName').textContent = nice
+    $('welcomeTitle').textContent = `Welcome, ${nice}`
     $('logoutBtn').hidden = false
+    state.me = me
+    if (me.role === 'admin') {
+      $('adminBtn').hidden = false
+      $('adminBtn').onclick = () => {
+        const panel = $('adminPanel')
+        panel.hidden = !panel.hidden
+        if (!panel.hidden) loadAdminUsers()
+      }
+      $('refreshUsersBtn').onclick = loadAdminUsers
+    }
   } catch {
     // 401 → api() already sent us to the login page
+  }
+}
+
+async function loadAdminUsers() {
+  const box = $('adminUsers')
+  if (!box) return
+  box.textContent = 'Loading…'
+  try {
+    const data = await api('/api/admin/users')
+    const users = data.users || []
+    if (!users.length) { box.textContent = 'No users.'; return }
+    box.innerHTML = `<table class="table"><thead><tr><th>Email / ID</th><th>Role</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
+      ${users.map(u => `
+        <tr>
+          <td><div>${esc(u.email)}</div><div class="muted small">${esc(u.username || '')}</div></td>
+          <td>${esc(u.role)}</td>
+          <td><span class="pill ${u.status === 'approved' ? 'ok' : u.status === 'pending' ? 'warn' : 'bad'}">${esc(u.status)}</span></td>
+          <td class="muted small">${esc((u.createdAt||'').replace('T',' ').slice(0,16))}</td>
+          <td>
+            ${u.status !== 'approved' ? `<button class="small-btn" data-approve="${u.id}">Approve</button>` : ''}
+            ${u.role !== 'admin' && u.status !== 'rejected' ? `<button class="ghost small-btn" data-reject="${u.id}">${u.status === 'pending' ? 'Reject' : 'Disable'}</button>` : ''}
+          </td>
+        </tr>`).join('')}
+    </tbody></table>`
+    box.querySelectorAll('[data-approve]').forEach(btn => btn.addEventListener('click', async () => {
+      btn.disabled = true
+      try { await api(`/api/admin/users/${btn.dataset.approve}/approve`, { method:'POST', body:'{}' }) } catch (e) { alert(e.message) }
+      loadAdminUsers()
+    }))
+    box.querySelectorAll('[data-reject]').forEach(btn => btn.addEventListener('click', async () => {
+      btn.disabled = true
+      try { await api(`/api/admin/users/${btn.dataset.reject}/reject`, { method:'POST', body:'{}' }) } catch (e) { alert(e.message) }
+      loadAdminUsers()
+    }))
+  } catch (err) {
+    box.textContent = err.message
   }
 }
 

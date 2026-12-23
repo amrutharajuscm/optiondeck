@@ -23,6 +23,7 @@
         <div class="mode-box">
           <div class="user-chip">
             <span id="userName" class="muted small"></span>
+            <button id="adminBtn" class="ghost small-btn" type="button" hidden>Approvals</button>
             <button id="logoutBtn" class="ghost small-btn" type="button" hidden>Logout</button>
             <button id="installBtn" class="ghost small-btn" type="button" hidden>Install App</button>
           </div>
@@ -33,6 +34,17 @@
       </header>
 
       <div id="configError" class="panel error" hidden></div>
+
+      <section class="panel" id="adminPanel" hidden>
+        <div class="panel-head">
+          <h2>Admin · User approvals</h2>
+          <div class="row-actions">
+            <button id="refreshUsersBtn" class="ghost small-btn" type="button">Refresh</button>
+          </div>
+        </div>
+        <p class="muted small">New registrations stay pending until you approve them. Only approved users can sign in. Each user sees only their own accounts/orders.</p>
+        <div id="adminUsers" class="muted small">Loading…</div>
+      </section>
 
       <section class="panel">
         <div class="panel-head">

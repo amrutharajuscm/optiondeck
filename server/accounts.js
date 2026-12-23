@@ -1,17 +1,6 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { dbAll, dbRun } from './db.js'
+import { listUserAccounts, upsertUserAccount, deleteUserAccount, getUserAccount } from './db.js'
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-
-function accountsFilePath() {
-  return process.env.DHAN_ACCOUNTS_FILE
-    ? path.resolve(process.cwd(), process.env.DHAN_ACCOUNTS_FILE)
-    : path.join(ROOT, 'accounts.json')
-}
-
-function normalize(list) {
+export function normalizeAccounts(list) {
   if (!Array.isArray(list)) throw new Error('accounts must be an array')
   const seen = new Set()
   return list.map((raw, index) => {
@@ -35,67 +24,44 @@ function normalize(list) {
   })
 }
 
-export async function loadAccounts() {
-  const inline = process.env.DHAN_ACCOUNTS
-  if (inline) {
-    let parsed
-    try {
-      parsed = JSON.parse(inline)
-    } catch {
-      throw new Error('DHAN_ACCOUNTS is not valid JSON')
-    }
-    return normalize(parsed)
-  }
-
-  const rows = await dbAll(
-    'SELECT label, client_id, access_token, quantity_multiplier, env FROM accounts ORDER BY label',
-  )
-  if (rows.length) {
-    return normalize(rows.map(row => ({
-      label: row.label,
-      clientId: row.client_id,
-      accessToken: row.access_token,
-      quantityMultiplier: row.quantity_multiplier,
-      env: row.env,
-    })))
-  }
-
-  // One-time migration: import a legacy accounts.json into the database.
-  const file = accountsFilePath()
-  if (fs.existsSync(file)) {
-    let parsed
-    try {
-      parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-    } catch {
-      throw new Error(`${file} is not valid JSON`)
-    }
-    const migrated = normalize(parsed)
-    await saveAccounts(migrated)
-    return migrated
-  }
-
-  throw new Error('No accounts configured. Add an account in the web UI.')
+export async function loadAccounts(userId) {
+  const rows = await listUserAccounts(userId)
+  return normalizeAccounts(rows.map(row => ({
+    label: row.label,
+    clientId: row.client_id,
+    accessToken: row.access_token,
+    quantityMultiplier: row.quantity_multiplier,
+    env: row.env,
+  })))
 }
 
-export async function saveAccounts(list) {
-  if (process.env.DHAN_ACCOUNTS) {
-    throw new Error('Accounts are managed by the DHAN_ACCOUNTS env var. Remove it to manage accounts from the UI.')
-  }
-  const normalized = normalize(list)
-  await dbRun('DELETE FROM accounts', [])
-  for (const account of normalized) {
-    await dbRun(
-      "INSERT INTO accounts (label, client_id, access_token, quantity_multiplier, env, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))",
-      [account.label, account.clientId, account.accessToken, account.quantityMultiplier, account.env],
-    )
-  }
+export async function saveAccount(userId, account) {
+  const [normalized] = normalizeAccounts([account])
+  await upsertUserAccount(userId, normalized)
+  return normalized
+}
+
+export async function removeAccount(userId, label) {
+  return deleteUserAccount(userId, label)
+}
+
+export async function getAccount(userId, label) {
+  const row = await getUserAccount(userId, label)
+  if (!row) return null
+  const [normalized] = normalizeAccounts([{
+    label: row.label,
+    clientId: row.client_id,
+    accessToken: row.access_token,
+    quantityMultiplier: row.quantity_multiplier,
+    env: row.env,
+  }])
   return normalized
 }
 
 export function publicAccounts(accounts) {
   return accounts.map(account => ({
     label: account.label,
-    clientIdMasked: `••••${account.clientId.slice(-4)}`,
+    clientIdMasked: `••••${String(account.clientId).slice(-4)}`,
     quantityMultiplier: account.quantityMultiplier,
     env: account.env,
   }))

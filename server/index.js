@@ -1,11 +1,11 @@
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadAccounts, saveAccounts, publicAccounts } from './accounts.js'
+import { loadAccounts, saveAccount, removeAccount, publicAccounts } from './accounts.js'
 import * as dhan from './dhan.js'
 import { appendBatch, listBatches } from './store.js'
 import { searchInstruments, getIndexMeta, getIndexChain } from './instruments.js'
-import { initDb, getUserByEmail } from './db.js'
+import { initDb, getUserByEmail, listPendingUsers, getAllUsers, approveUser, rejectUser, setUserStatus } from './db.js'
 import {
   hasUsers, createUserAuth, verifyUserAuth, setUsernameAuth, createSession, sessionFromRequest,
   setSessionCookie, clearSessionCookie,
@@ -36,32 +36,19 @@ function validateAccessToken(token) {
   return true
 }
 
-let ACCOUNTS = []
-let configError = null
-let accountsReady = null
-
-// Load accounts (now async, from the database) once per server instance.
-async function ensureAccounts() {
-  if (!accountsReady) {
-    accountsReady = (async () => {
-      try {
-        ACCOUNTS = await loadAccounts()
-        configError = null
-      } catch (err) {
-        configError = err.message
-      }
-    })()
-  }
-  return accountsReady
+async function getUserAccounts(req) {
+  const list = await loadAccounts(req.user.id)
+  return list
 }
-
-const accountMap = () => new Map(ACCOUNTS.map(account => [account.label, account]))
+function accountMap(accounts) {
+  return new Map(accounts.map(account => [account.label, account]))
+}
 
 function sanitizeCorrelation(value) {
   return String(value).replace(/[^a-zA-Z0-9 _-]/g, '').slice(0, 30) || `mr-${Date.now()}`
 }
 
-function validate(body) {
+function validate(body, accountsList = []) {
   const errors = []
 
   const transactionType = String(body.transactionType || '').toUpperCase()
@@ -102,7 +89,7 @@ function validate(body) {
     ? [...new Set(body.accounts.map(String).map(v => v.trim()).filter(Boolean))]
     : []
   if (accounts.length === 0) errors.push('select at least one account')
-  const known = accountMap()
+  const known = accountMap(accountsList)
   const unknown = accounts.filter(label => !known.has(label))
   if (unknown.length) errors.push(`unknown account(s): ${unknown.join(', ')}`)
 
@@ -123,7 +110,7 @@ function validate(body) {
   }
 }
 
-function validateSuperOrder(body) {
+function validateSuperOrder(body, accountsList = []) {
   const errors = []
 
   const transactionType = String(body.transactionType || '').toUpperCase()
@@ -167,7 +154,7 @@ function validateSuperOrder(body) {
     ? [...new Set(body.accounts.map(String).map(v => v.trim()).filter(Boolean))]
     : []
   if (accounts.length === 0) errors.push('select at least one account')
-  const known = accountMap()
+  const known = accountMap(accountsList)
   const unknown = accounts.filter(label => !known.has(label))
   if (unknown.length) errors.push(`unknown account(s): ${unknown.join(', ')}`)
 
@@ -190,8 +177,8 @@ function validateSuperOrder(body) {
   }
 }
 
-function buildSuperPrepared(order, batchId) {
-  const known = accountMap()
+function buildSuperPrepared(order, batchId, accountsList) {
+  const known = accountMap(accountsList)
   return order.accounts.map(label => {
     const account = known.get(label)
     const payload = dhan.buildSuperOrderPayload(account, {
@@ -202,22 +189,22 @@ function buildSuperPrepared(order, batchId) {
   })
 }
 
-async function fanOutSuper(prepared) {
+async function fanOutSuper(prepared, accountsList) {
   if (STAGGER_MS > 0) {
     const results = []
     for (const item of prepared) {
-      results.push(await placeSuperOne(item))
+      results.push(await placeSuperOne(item, accountsList))
       await new Promise(resolve => setTimeout(resolve, STAGGER_MS))
     }
     return results
   }
-  return Promise.all(prepared.map(placeSuperOne))
+  return Promise.all(prepared.map(item => placeSuperOne(item, accountsList)))
 }
 
-async function placeSuperOne({ label, payload }) {
+async function placeSuperOne({ label, payload }, accountsList) {
   const started = performance.now()
   try {
-    const response = await dhan.placeSuperOrder(accountMap().get(label), payload)
+    const response = await dhan.placeSuperOrder(accountMap(accountsList).get(label), payload)
     return {
       label,
       ok: true,
@@ -238,8 +225,8 @@ async function placeSuperOne({ label, payload }) {
   }
 }
 
-function buildPrepared(order, batchId) {
-  const known = accountMap()
+function buildPrepared(order, batchId, accountsList) {
+  const known = accountMap(accountsList)
   return order.accounts.map(label => {
     const account = known.get(label)
     const payload = dhan.buildOrderPayload(account, {
@@ -261,9 +248,9 @@ function tokenExpiry(accessToken) {
   }
 }
 
-function requireAccounts(res) {
-  if (configError) {
-    res.status(500).json({ error: configError })
+function requireAccounts(accounts, res) {
+  if (!Array.isArray(accounts)) {
+    res.status(500).json({ error: 'Accounts unavailable' })
     return false
   }
   return true
@@ -276,7 +263,6 @@ app.use(express.json({ limit: '1mb' }))
 app.use('/api', async (_req, _res, next) => {
   try {
     await initDb()
-    await ensureAccounts()
     next()
   } catch (err) {
     next(err)
@@ -294,10 +280,13 @@ app.use('/api', async (_req, _res, next) => {
 // with the stored Dhan tokens.
 const signupCode = () => String(process.env.SIGNUP_CODE || '')
 const signupCodeRequired = () => Boolean(signupCode())
-const signupOpen = async () =>
-  !(await hasUsers()) ||
-  String(process.env.ALLOW_SIGNUP).toLowerCase() === 'true' ||
-  Boolean(signupCode())
+const signupOpen = async () => {
+  // Registration is open by default so users can request access; every new
+  // account starts as PENDING and requires admin approval before login.
+  // Set ALLOW_SIGNUP=false to fully disable new registrations.
+  if (String(process.env.ALLOW_SIGNUP).toLowerCase() === 'false') return false
+  return true
+}
 
 app.get('/api/auth/status', async (_req, res) => {
   res.json({
@@ -317,8 +306,20 @@ app.post('/api/auth/signup', async (req, res) => {
       return res.status(403).json({ error: 'Invalid invite code' })
     }
     const user = await createUserAuth(req.body?.email, req.body?.password, req.body?.userId)
-    setSessionCookie(res, createSession(user.email))
-    res.json({ ok: true, email: user.email, username: user.username })
+    // First user (admin) is auto-approved and logged in. Everyone else must be
+    // approved by an admin before they can sign in.
+    if (user.status === 'approved') {
+      setSessionCookie(res, createSession(user.email))
+      return res.json({ ok: true, approved: true, email: user.email, username: user.username, role: user.role })
+    }
+    return res.json({
+      ok: true,
+      approved: false,
+      pendingApproval: true,
+      email: user.email,
+      username: user.username,
+      message: 'Account created. Ask the admin to approve your account before signing in.',
+    })
   } catch (err) {
     res.status(400).json({ error: err.message })
   }
@@ -329,14 +330,20 @@ app.post('/api/auth/login', async (req, res) => {
   if (!gate.ok) {
     return res.status(429).json({ error: `Too many failed attempts. Try again in ${Math.ceil(gate.retryAfterSec / 60)} min.` })
   }
-  const user = await verifyUserAuth(req.body?.identifier ?? req.body?.email, req.body?.password)
-  if (!user) {
+  try {
+    const user = await verifyUserAuth(req.body?.identifier ?? req.body?.email, req.body?.password)
+    if (!user) {
+      recordLoginFailure(req)
+      return res.status(401).json({ error: 'Wrong email/user ID or password' })
+    }
+    recordLoginSuccess(req)
+    setSessionCookie(res, createSession(user.email))
+    res.json({ ok: true, email: user.email, username: user.username, role: user.role, status: user.status })
+  } catch (err) {
     recordLoginFailure(req)
-    return res.status(401).json({ error: 'Wrong email/user ID or password' })
+    const status = err.code === 'PENDING_APPROVAL' ? 403 : 401
+    return res.status(status).json({ error: err.message, code: err.code || null })
   }
-  recordLoginSuccess(req)
-  setSessionCookie(res, createSession(user.email))
-  res.json({ ok: true, email: user.email, username: user.username })
 })
 
 app.post('/api/auth/logout', (_req, res) => {
@@ -345,16 +352,32 @@ app.post('/api/auth/logout', (_req, res) => {
 })
 
 // Everything below requires a signed session.
-app.use('/api', (req, res, next) => {
+app.use('/api', async (req, res, next) => {
   const session = sessionFromRequest(req)
   if (!session) return res.status(401).json({ error: 'Not signed in' })
-  req.user = session
+  const user = await getUserByEmail(session.email)
+  if (!user) {
+    clearSessionCookie(res)
+    return res.status(401).json({ error: 'Not signed in' })
+  }
+  if ((user.status || 'approved') !== 'approved') {
+    clearSessionCookie(res)
+    return res.status(403).json({ error: 'Your account is not approved yet.', code: 'PENDING_APPROVAL' })
+  }
+  req.user = { id: user.id, email: user.email, username: user.username || null, role: user.role || 'user', status: user.status || 'approved' }
   next()
 })
 
+function requireAdmin(req, res) {
+  if (req.user?.role !== 'admin') {
+    res.status(403).json({ error: 'Admin access required' })
+    return false
+  }
+  return true
+}
+
 app.get('/api/auth/me', async (req, res) => {
-  const user = await getUserByEmail(req.user.email)
-  res.json({ email: req.user.email, username: user?.username || null })
+  res.json({ email: req.user.email, username: req.user.username || null, role: req.user.role, status: req.user.status, id: req.user.id })
 })
 
 // Choose or change the user ID used to sign in (email still works too).
@@ -367,11 +390,65 @@ app.post('/api/auth/username', async (req, res) => {
   }
 })
 
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, mode: dhan.getMode(), accounts: ACCOUNTS.length })
+// ---------------------------------------------------------------------------
+// Admin: approve/reject users. Admin-only; does not expose owner Dhan data.
+// ---------------------------------------------------------------------------
+app.get('/api/admin/users', async (req, res) => {
+  if (!requireAdmin(req, res)) return
+  const users = await getAllUsers()
+  res.json({
+    users: users.map(u => ({
+      id: u.id,
+      email: u.email,
+      username: u.username || null,
+      role: u.role || 'user',
+      status: u.status || 'approved',
+      createdAt: u.created_at,
+      lastLogin: u.last_login,
+      approvedAt: u.approved_at || null,
+    })),
+  })
 })
 
-app.get('/api/config', (_req, res) => {
+app.post('/api/admin/users/:id/approve', async (req, res) => {
+  if (!requireAdmin(req, res)) return
+  const id = Number(req.params.id)
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'invalid user id' })
+  if (id === req.user.id) return res.json({ ok: true, id, status: 'approved' })
+  const ok = await approveUser(id, req.user.id)
+  res.json({ ok, id, status: 'approved' })
+})
+
+app.post('/api/admin/users/:id/reject', async (req, res) => {
+  if (!requireAdmin(req, res)) return
+  const id = Number(req.params.id)
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'invalid user id' })
+  if (id === req.user.id) return res.status(400).json({ error: 'cannot reject your own account' })
+  const ok = await rejectUser(id)
+  res.json({ ok, id, status: 'rejected' })
+})
+
+app.post('/api/admin/users/:id/status', async (req, res) => {
+  if (!requireAdmin(req, res)) return
+  const id = Number(req.params.id)
+  const status = String(req.body?.status || '').trim().toLowerCase()
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'invalid user id' })
+  if (id === req.user.id && status !== 'approved') return res.status(400).json({ error: 'cannot disable your own account' })
+  try {
+    const ok = await setUserStatus(id, status)
+    res.json({ ok, id, status })
+  } catch (err) {
+    res.status(400).json({ error: err.message })
+  }
+})
+
+app.get('/api/health', async (req, res) => {
+  const accounts = await getUserAccounts(req)
+  res.json({ ok: true, mode: dhan.getMode(), accounts: accounts.length })
+})
+
+app.get('/api/config', async (req, res) => {
+  const accounts = await getUserAccounts(req)
   res.json({
     mode: dhan.getMode(),
     baseUrl: dhan.baseUrl(),
@@ -379,8 +456,7 @@ app.get('/api/config', (_req, res) => {
     dryRun: dhan.dryRun(),
     maxQuantity: MAX_QUANTITY,
     staggerMs: STAGGER_MS,
-    accounts: publicAccounts(ACCOUNTS),
-    configError,
+    accounts: publicAccounts(accounts),
   })
 })
 
@@ -426,9 +502,10 @@ async function checkOne(account) {
 }
 
 app.post('/api/accounts/check', async (req, res) => {
+  const accounts = await getUserAccounts(req)
   const requested = Array.isArray(req.body?.accounts) ? req.body.accounts.map(String) : []
-  const labels = requested.length ? requested : ACCOUNTS.map(a => a.label)
-  const known = accountMap()
+  const labels = requested.length ? requested : accounts.map(a => a.label)
+  const known = accountMap(accounts)
 
   const results = await Promise.all(
     labels.map(async label => {
@@ -446,7 +523,8 @@ app.post('/api/accounts/set-ip', async (req, res) => {
   if (!label) return res.status(400).json({ error: 'label is required' })
   if (!ip) return res.status(400).json({ error: 'ip is required' })
 
-  const account = accountMap().get(label)
+  const accounts = await getUserAccounts(req)
+  const account = accountMap(accounts).get(label)
   if (!account) return res.status(404).json({ error: `account "${label}" not found` })
 
   try {
@@ -468,7 +546,7 @@ app.post('/api/accounts/set-ip', async (req, res) => {
 app.post('/api/accounts/connect', async (req, res) => {
   const body = req.body || {}
   const label = String(body.label || '').trim()
-  const existing = label ? accountMap().get(label) : null
+  const existing = label ? await (await import('./accounts.js')).getAccount(req.user.id, label) : null
   const clientId = String(body.clientId || existing?.clientId || '').trim()
   const accessToken = String(body.accessToken || '').trim() || existing?.accessToken || ''
 
@@ -510,50 +588,41 @@ app.post('/api/accounts/connect', async (req, res) => {
 app.post('/api/accounts', async (req, res) => {
   const body = req.body || {}
   const label = String(body.label || '').trim()
+  const clientId = String(body.clientId || '').trim()
+  const accessToken = String(body.accessToken || '').trim()
+  const quantityMultiplier = body.quantityMultiplier === '' || body.quantityMultiplier === undefined
+    ? 1
+    : Number(body.quantityMultiplier)
+  const env = String(body.env || process.env.DHAN_ENV || 'sandbox').toLowerCase()
+
   if (!label) return res.status(400).json({ error: 'label is required' })
-
-  const existing = ACCOUNTS.find(account => account.label === label)
-  const clientId = String(body.clientId || existing?.clientId || '').trim()
-  const accessToken = String(body.accessToken || '').trim() || existing?.accessToken || ''
-  const quantityMultiplier = Number(body.quantityMultiplier ?? existing?.quantityMultiplier ?? 1)
-
-  if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Client ID must be numeric' })
-  if (accessToken.length < 20) return res.status(400).json({ error: 'Paste the Dhan access token' })
+  if (!/^[a-zA-Z0-9 _.-]{1,40}$/.test(label)) {
+    return res.status(400).json({ error: 'label must be 1-40 chars (letters, numbers, space, dot, underscore, dash)' })
+  }
+  if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'clientId must be numeric' })
+  if (accessToken.length < 20) return res.status(400).json({ error: 'accessToken looks too short' })
   if (!validateAccessToken(accessToken)) {
-    return res.status(400).json({ error: 'Access token contains invalid characters. Copy it again from Dhan Web — no ₹ symbol or hidden characters.' })
+    return res.status(400).json({ error: 'accessToken contains invalid characters (non-ASCII). Copy the raw token from Dhan Web — do not include the ₹ symbol or any hidden characters.' })
   }
-
-  let env = String(body.env || existing?.env || '').toLowerCase()
-  if (env !== 'live' && env !== 'sandbox') {
-    // Auto-detect which environment accepts this token before saving.
-    const probe = { label, clientId, accessToken, quantityMultiplier: 1 }
-    const first = dhan.getMode()
-    const detected = []
-    for (const candidate of [first, first === 'live' ? 'sandbox' : 'live']) {
-      const result = await checkOne({ ...probe, env: candidate })
-      detected.push({ env: candidate, ok: result.ok })
-      if (result.ok) {
-        env = candidate
-        break
-      }
-    }
-    if (!env) {
-      env = first
-    }
+  if (!Number.isFinite(quantityMultiplier) || quantityMultiplier <= 0) {
+    return res.status(400).json({ error: 'quantityMultiplier must be > 0' })
   }
+  if (!['sandbox', 'live'].includes(env)) return res.status(400).json({ error: 'env must be sandbox or live' })
 
-  const next = [...ACCOUNTS.filter(account => account.label !== label), {
-    label,
-    clientId,
-    accessToken,
-    quantityMultiplier: Number.isFinite(quantityMultiplier) && quantityMultiplier > 0 ? quantityMultiplier : 1,
-    env,
-  }]
+  const accounts = await getUserAccounts(req)
+  const existing = accounts.find(account => account.label === label)
+  const mode = String(body.mode || (existing ? 'update' : 'create')).toLowerCase()
+  if (mode === 'create' && existing) {
+    return res.status(409).json({ error: `account "${label}" already exists. Pick a different label, or use Edit.` })
+  }
+  if (mode === 'update' && !existing) {
+    return res.status(404).json({ error: `account "${label}" was not found (it may have been removed). Use Add to create it.` })
+  }
 
   try {
-    ACCOUNTS = await saveAccounts(next)
-    configError = null
-    res.json({ ok: true, accounts: publicAccounts(ACCOUNTS) })
+    await saveAccount(req.user.id, { label, clientId, accessToken, quantityMultiplier, env })
+    const updated = await getUserAccounts(req)
+    res.json({ ok: true, accounts: publicAccounts(updated) })
   } catch (err) {
     res.status(400).json({ error: err.message })
   }
@@ -561,21 +630,23 @@ app.post('/api/accounts', async (req, res) => {
 
 app.delete('/api/accounts/:label', async (req, res) => {
   const label = decodeURIComponent(req.params.label)
-  if (!ACCOUNTS.some(account => account.label === label)) {
+  const accounts = await getUserAccounts(req)
+  if (!accounts.some(account => account.label === label)) {
     return res.status(404).json({ error: `account "${label}" not found` })
   }
   try {
-    ACCOUNTS = await saveAccounts(ACCOUNTS.filter(account => account.label !== label))
-    configError = null
-    res.json({ ok: true, accounts: publicAccounts(ACCOUNTS) })
+    await removeAccount(req.user.id, label)
+    const updated = await getUserAccounts(req)
+    res.json({ ok: true, accounts: publicAccounts(updated) })
   } catch (err) {
     res.status(400).json({ error: err.message })
   }
 })
 
-app.post('/api/orders/preview', (req, res) => {
-  if (!requireAccounts(res)) return
-  const { errors, order } = validate(req.body || {})
+app.post('/api/orders/preview', async (req, res) => {
+  const accounts = await getUserAccounts(req)
+  if (!requireAccounts(accounts, res)) return
+  const { errors, order } = validate(req.body || {}, accounts)
   if (errors.length) return res.status(400).json({ error: errors.join(' · ') })
 
   const batchId = `mr-${Date.now().toString(36)}`
@@ -584,14 +655,14 @@ app.post('/api/orders/preview', (req, res) => {
     mode: dhan.getMode(),
     dryRun: dhan.dryRun(),
     order,
-    orders: buildPrepared(order, batchId),
+    orders: buildPrepared(order, batchId, accounts),
   })
 })
 
-async function placeOne({ label, payload }) {
+async function placeOne({ label, payload }, accountsList) {
   const started = performance.now()
   try {
-    const response = await dhan.placeOrder(accountMap().get(label), payload)
+    const response = await dhan.placeOrder(accountMap(accountsList).get(label), payload)
     return {
       label,
       ok: true,
@@ -612,35 +683,36 @@ async function placeOne({ label, payload }) {
   }
 }
 
-async function fanOut(prepared) {
+async function fanOut(prepared, accountsList) {
   if (STAGGER_MS > 0) {
     const results = []
     for (const item of prepared) {
-      results.push(await placeOne(item))
+      results.push(await placeOne(item, accountsList))
       await new Promise(resolve => setTimeout(resolve, STAGGER_MS))
     }
     return results
   }
-  return Promise.all(prepared.map(placeOne))
+  return Promise.all(prepared.map(item => placeOne(item, accountsList)))
 }
 
 app.post('/api/orders/place', async (req, res) => {
-  if (!requireAccounts(res)) return
+  const accounts = await getUserAccounts(req)
+  if (!requireAccounts(accounts, res)) return
   const body = req.body || {}
   if (body.confirm !== true) {
     return res.status(400).json({ error: 'confirm: true is required to place orders' })
   }
 
-  const { errors, order } = validate(body)
+  const { errors, order } = validate(body, accounts)
   if (errors.length) return res.status(400).json({ error: errors.join(' · ') })
 
   const liveSelected = order.accounts
-    .map(label => accountMap().get(label))
+    .map(label => accountMap(accounts).get(label))
     .filter(account => dhan.accountEnv(account) === 'live')
 
   if (liveSelected.length && !dhan.livePlacementAllowed()) {
     return res.status(403).json({
-      error: `Live order blocked. ${liveSelected.map(a => a.label).join(', ')} use LIVE tokens. Restart the server with ALLOW_LIVE=true to allow real orders.`,
+      error: `Live order blocked. ${liveSelected.map(a => a.label).join(', ')} use LIVE tokens. Set ALLOW_LIVE=true to allow real orders.`,
       liveAccounts: liveSelected.map(a => a.label),
     })
   }
@@ -648,35 +720,29 @@ app.post('/api/orders/place', async (req, res) => {
   const batchId = `mr-${Date.now().toString(36)}`
   const createdAt = new Date().toISOString()
   const mode = dhan.getMode()
-  const prepared = buildPrepared(order, batchId)
+  const prepared = buildPrepared(order, batchId, accounts)
 
   if (dhan.dryRun()) {
-    return res.json({
-      id: batchId,
-      createdAt,
-      mode,
-      dryRun: true,
-      order,
-      results: prepared.map(item => ({
-        label: item.label,
-        ok: null,
-        dryRun: true,
-        payload: item.payload,
-      })),
-    })
+    const batch = {
+      id: batchId, createdAt, mode, dryRun: true, order,
+      results: prepared.map(item => ({ label: item.label, ok: null, dryRun: true, payload: item.payload })),
+    }
+    await appendBatch(req.user.id, batch)
+    return res.json(batch)
   }
 
-  const results = await fanOut(prepared)
+  const results = await fanOut(prepared, accounts)
   const batch = { id: batchId, createdAt, mode, order, results }
-  await appendBatch(batch)
+  await appendBatch(req.user.id, batch)
   res.json(batch)
 })
 
 app.post('/api/positions', async (req, res) => {
-  if (!requireAccounts(res)) return
+  const accounts = await getUserAccounts(req)
+  if (!requireAccounts(accounts, res)) return
   const requested = Array.isArray(req.body?.accounts) ? req.body.accounts.map(String) : []
-  const labels = requested.length ? [...new Set(requested)] : ACCOUNTS.map(a => a.label)
-  const known = accountMap()
+  const labels = requested.length ? [...new Set(requested)] : accounts.map(a => a.label)
+  const known = accountMap(accounts)
 
   const results = await Promise.all(
     labels.map(async label => {
@@ -739,11 +805,11 @@ app.post('/api/positions', async (req, res) => {
 })
 
 app.post('/api/orders/status', async (req, res) => {
-  if (!requireAccounts(res)) return
   const rows = Array.isArray(req.body?.orders) ? req.body.orders.slice(0, 25) : []
   if (rows.length === 0) return res.status(400).json({ error: 'orders array is required' })
 
-  const known = accountMap()
+  const accounts = await getUserAccounts(req)
+  const known = accountMap(accounts)
   const results = await Promise.all(
     rows.map(async row => {
       const account = known.get(String(row.label))
@@ -771,13 +837,14 @@ app.post('/api/orders/status', async (req, res) => {
 
 app.get('/api/orders/log', async (req, res) => {
   const limit = Number(req.query.limit) || 20
-  res.json({ batches: await listBatches(limit) })
+  res.json({ batches: await listBatches(req.user.id, limit) })
 })
 
 // Super Order endpoints
-app.post('/api/super-orders/preview', (req, res) => {
-  if (!requireAccounts(res)) return
-  const { errors, order } = validateSuperOrder(req.body || {})
+app.post('/api/super-orders/preview', async (req, res) => {
+  const accounts = await getUserAccounts(req)
+  if (!requireAccounts(accounts, res)) return
+  const { errors, order } = validateSuperOrder(req.body || {}, accounts)
   if (errors.length) return res.status(400).json({ error: errors.join(' · ') })
 
   const batchId = `so-${Date.now().toString(36)}`
@@ -786,27 +853,28 @@ app.post('/api/super-orders/preview', (req, res) => {
     mode: dhan.getMode(),
     dryRun: dhan.dryRun(),
     order,
-    orders: buildSuperPrepared(order, batchId),
+    orders: buildSuperPrepared(order, batchId, accounts),
   })
 })
 
 app.post('/api/super-orders/place', async (req, res) => {
-  if (!requireAccounts(res)) return
+  const accounts = await getUserAccounts(req)
+  if (!requireAccounts(accounts, res)) return
   const body = req.body || {}
   if (body.confirm !== true) {
     return res.status(400).json({ error: 'confirm: true is required to place super orders' })
   }
 
-  const { errors, order } = validateSuperOrder(body)
+  const { errors, order } = validateSuperOrder(body, accounts)
   if (errors.length) return res.status(400).json({ error: errors.join(' · ') })
 
   const liveSelected = order.accounts
-    .map(label => accountMap().get(label))
+    .map(label => accountMap(accounts).get(label))
     .filter(account => dhan.accountEnv(account) === 'live')
 
   if (liveSelected.length && !dhan.livePlacementAllowed()) {
     return res.status(403).json({
-      error: `Live super order blocked. ${liveSelected.map(a => a.label).join(', ')} use LIVE tokens. Restart the server with ALLOW_LIVE=true to allow real orders.`,
+      error: `Live super order blocked. ${liveSelected.map(a => a.label).join(', ')} use LIVE tokens. Set ALLOW_LIVE=true to allow real orders.`,
       liveAccounts: liveSelected.map(a => a.label),
     })
   }
@@ -814,35 +882,25 @@ app.post('/api/super-orders/place', async (req, res) => {
   const batchId = `so-${Date.now().toString(36)}`
   const createdAt = new Date().toISOString()
   const mode = dhan.getMode()
-  const prepared = buildSuperPrepared(order, batchId)
+  const prepared = buildSuperPrepared(order, batchId, accounts)
 
   if (dhan.dryRun()) {
-    return res.json({
-      id: batchId,
-      createdAt,
-      mode,
-      dryRun: true,
-      order,
-      results: prepared.map(item => ({
-        label: item.label,
-        ok: null,
-        dryRun: true,
-        payload: item.payload,
-      })),
-    })
+    const batch = { id: batchId, createdAt, mode, dryRun: true, order, results: prepared.map(item => ({ label: item.label, ok: null, dryRun: true, payload: item.payload })) }
+    await appendBatch(req.user.id, batch)
+    return res.json(batch)
   }
 
-  const results = await fanOutSuper(prepared)
+  const results = await fanOutSuper(prepared, accounts)
   const batch = { id: batchId, createdAt, mode, order, results }
-  await appendBatch(batch)
+  await appendBatch(req.user.id, batch)
   res.json(batch)
 })
 
 app.get('/api/super-orders', async (req, res) => {
-  if (!requireAccounts(res)) return
+  const accounts = await getUserAccounts(req)
   const requested = Array.isArray(req.body?.accounts) ? req.body.accounts.map(String) : []
-  const labels = requested.length ? [...new Set(requested)] : ACCOUNTS.map(a => a.label)
-  const known = accountMap()
+  const labels = requested.length ? [...new Set(requested)] : accounts.map(a => a.label)
+  const known = accountMap(accounts)
 
   const results = await Promise.all(
     labels.map(async label => {
@@ -861,12 +919,12 @@ app.get('/api/super-orders', async (req, res) => {
 })
 
 app.put('/api/super-orders/:orderId', async (req, res) => {
-  if (!requireAccounts(res)) return
   const orderId = req.params.orderId
   const { label, ...payload } = req.body || {}
   if (!label) return res.status(400).json({ error: 'label is required' })
 
-  const account = accountMap().get(label)
+  const accounts = await getUserAccounts(req)
+  const account = accountMap(accounts).get(label)
   if (!account) return res.status(404).json({ error: `account "${label}" not found` })
 
   try {
@@ -919,8 +977,7 @@ function normalizeQuote(entry) {
 }
 
 app.post('/api/quotes', async (req, res) => {
-  if (!requireAccounts(res)) return
-
+  const accounts = await getUserAccounts(req)
   const body = req.body || {}
   const segment = String(body.segment || 'NSE_FNO').toUpperCase()
   if (!dhan.QUOTE_SEGMENTS.includes(segment)) {
@@ -935,7 +992,7 @@ app.post('/api/quotes', async (req, res) => {
   if (ids.length === 0) return res.status(400).json({ error: 'securityIds is required' })
   if (ids.length > 1000) return res.status(400).json({ error: 'maximum 1000 securityIds per request' })
 
-  const known = accountMap()
+  const known = accountMap(accounts)
   const requested = body.account ? String(body.account) : null
   if (requested && !known.has(requested)) {
     return res.status(400).json({ error: `unknown account: ${requested}` })
@@ -943,8 +1000,8 @@ app.post('/api/quotes', async (req, res) => {
 
   const labels = [...new Set([
     requested,
-    ...ACCOUNTS.filter(account => account.env === 'live').map(account => account.label),
-    ...ACCOUNTS.map(account => account.label),
+    ...accounts.filter(account => account.env === 'live').map(account => account.label),
+    ...accounts.map(account => account.label),
   ].filter(Boolean))]
 
   const errors = []
@@ -1039,7 +1096,6 @@ if (!process.env.VERCEL) {
     const mode = dhan.getMode()
     console.log(`Dhan order router on http://${HOST}:${PORT}`)
     console.log(`Mode: ${mode.toUpperCase()} (${dhan.baseUrl()})`)
-    if (configError) console.log(`Accounts: loading…`)
     if (mode === 'live' && !dhan.livePlacementAllowed()) {
       console.log('Live placement is BLOCKED until ALLOW_LIVE=true')
     }

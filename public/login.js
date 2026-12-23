@@ -66,9 +66,24 @@ async function handleSubmit(event) {
     const body = mode === 'login'
       ? { identifier, password }
       : { email: identifier, password, userId: $('userId').value.trim(), signupCode: $('signupCode').value.trim() }
-    await post(mode === 'login' ? '/api/auth/login' : '/api/auth/signup', body)
+    const result = await post(mode === 'login' ? '/api/auth/login' : '/api/auth/signup', body)
+    if (mode === 'signup' && result && result.pendingApproval) {
+      const el = $('loginError')
+      el.textContent = result.message || 'Account created. Waiting for admin approval before you can sign in.'
+      el.hidden = false
+      el.style.color = '#7dd3a8'
+      el.style.background = 'rgba(34,197,94,0.08)'
+      el.style.borderColor = 'rgba(34,197,94,0.25)'
+      setMode('login')
+      $('email').value = identifier
+      $('password').value = ''
+      $('confirmPassword').value = ''
+      return
+    }
     window.location.href = '/'
   } catch (err) {
+    const el = $('loginError')
+    if (el) { el.style.color = ''; el.style.background = ''; el.style.borderColor = ''; }
     showError(err.message)
   }
 }
