@@ -351,8 +351,9 @@ app.post('/api/auth/logout', (_req, res) => {
   res.json({ ok: true })
 })
 
-// Everything below requires a signed session.
+// Everything below requires a signed session (egress-IP diagnostic is public).
 app.use('/api', async (req, res, next) => {
+  if (req.path === '/api/egress-ip') return next()
   const session = sessionFromRequest(req)
   if (!session) return res.status(401).json({ error: 'Not signed in' })
   const user = await getUserByEmail(session.email)
