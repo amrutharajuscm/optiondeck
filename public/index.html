@@ -98,16 +98,30 @@
       <section class="panel">
         <div class="panel-head">
           <h2>2 · Instrument</h2>
-          <span class="muted small">NIFTY and SENSEX only</span>
+          <span class="muted small">Index options/futures &amp; stocks</span>
         </div>
 
         <div class="segmented" id="underlyingTabs">
           <button type="button" data-underlying="NIFTY" class="active">NIFTY</button>
           <button type="button" data-underlying="SENSEX">SENSEX</button>
           <button type="button" data-underlying="CRUDE">CRUDE</button>
+          <button type="button" data-underlying="STOCKS">Stocks</button>
         </div>
 
-        <div class="grid index-controls">
+        <div id="stockBrowser" class="stock-browser" hidden>
+          <div class="segmented small-seg" id="stockCapTabs">
+            <button type="button" data-cap="LARGECAP" class="active">Large Cap</button>
+            <button type="button" data-cap="MIDCAP">Mid Cap</button>
+            <button type="button" data-cap="SMALLCAP">Small Cap</button>
+          </div>
+          <label class="manual-search">
+            <span>Search stock (name/symbol)</span>
+            <input id="stockSearch" placeholder="e.g. RELIANCE, TCS, ZOMATO" autocomplete="off" />
+          </label>
+          <div id="stockList" class="stock-list"></div>
+        </div>
+
+        <div class="grid index-controls" id="indexControls">
           <label>
             <span>Instrument type</span>
             <select id="indexType">
@@ -136,6 +150,18 @@
         </div>
 
         <p class="hint" id="selectedInstrument">No instrument selected yet.</p>
+        <div id="chartWrap" class="chart-wrap" hidden>
+          <div class="panel-head">
+            <span id="chartTitle" class="muted small"></span>
+            <div class="row-actions">
+              <a id="chartExternal" class="ghost small-btn" href="#" target="_blank" rel="noopener">Open in TradingView</a>
+              <button id="closeChartBtn" class="ghost small-btn" type="button">Close chart</button>
+            </div>
+          </div>
+          <div class="chart-frame-wrap">
+            <iframe id="chartFrame" title="Stock chart" loading="lazy"></iframe>
+          </div>
+        </div>
 
         <details>
           <summary>Manual security ID / other instruments</summary>

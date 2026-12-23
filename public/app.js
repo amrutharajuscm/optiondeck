@@ -445,24 +445,60 @@ async function loadIndexMeta() {
     state.indexMeta = out.underlyings || []
   } catch (err) {
     $('chainWrap').innerHTML = `<p class="muted small">Could not load instruments: ${esc(err.message)}</p>`
-    return
+    state.indexMeta = state.indexMeta || []
   }
 
-  wrap.innerHTML = state.indexMeta.map(u =>
-    `<button type="button" data-underlying="${esc(u.name)}" class="${u.name === state.underlying ? 'active' : ''}">${esc(u.name)}</button>`
-  ).join('')
-
-  wrap.querySelectorAll('button').forEach(button => {
+  // Keep static buttons (including Stocks). Bind all.
+  wrap.querySelectorAll('button[data-underlying]').forEach(button => {
     button.addEventListener('click', () => {
       state.underlying = button.dataset.underlying
       wrap.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.underlying === state.underlying))
-      renderExpiries()
-      refreshChain()
+      applyUnderlyingMode()
     })
   })
 
+  bindStockUi()
+  applyUnderlyingMode()
+}
+
+function applyUnderlyingMode() {
+  const isStocks = state.underlying === 'STOCKS'
+  $('stockBrowser').hidden = !isStocks
+  $('indexControls').hidden = isStocks
+  $('quoteStatus').parentElement.hidden = isStocks
+  $('chainWrap').hidden = isStocks
+  if (isStocks) {
+    stopQuotePolling()
+    $('selectedInstrument').textContent = $('selectedInstrument').textContent.includes('Selected:') ? $('selectedInstrument').textContent : 'Select a stock to fill the order ticket, or click Chart.'
+    renderStockList()
+    return
+  }
+  hideStockChartIfEmptySelection()
   renderExpiries()
   refreshChain()
+}
+
+function hideStockChartIfEmptySelection() {
+  // keep chart visible if user opened it; no-op
+}
+
+function bindStockUi() {
+  if (state._stockUiBound) return
+  state._stockUiBound = true
+  const tabs = $('stockCapTabs')
+  if (tabs) {
+    tabs.querySelectorAll('button[data-cap]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.stockCap = btn.dataset.cap
+        tabs.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.cap === state.stockCap))
+        renderStockList()
+      })
+    })
+  }
+  const search = $('stockSearch')
+  if (search) search.addEventListener('input', renderStockList)
+  const close = $('closeChartBtn')
+  if (close) close.addEventListener('click', hideStockChart)
 }
 
 function renderExpiries() {
@@ -590,6 +626,116 @@ function priceCell(leg) {
 }
 
 const INDEX_SECURITY = { NIFTY: '13', SENSEX: '51', CRUDE: '16830' }
+
+const STOCK_LISTS = {
+  LARGECAP: [
+    { symbol:'RELIANCE', name:'Reliance Industries', tv:'NSE:RELIANCE' },
+    { symbol:'TCS', name:'Tata Consultancy Services', tv:'NSE:TCS' },
+    { symbol:'HDFCBANK', name:'HDFC Bank', tv:'NSE:HDFCBANK' },
+    { symbol:'ICICIBANK', name:'ICICI Bank', tv:'NSE:ICICIBANK' },
+    { symbol:'INFY', name:'Infosys', tv:'NSE:INFY' },
+    { symbol:'BHARTIARTL', name:'Bharti Airtel', tv:'NSE:BHARTIARTL' },
+    { symbol:'ITC', name:'ITC', tv:'NSE:ITC' },
+    { symbol:'SBIN', name:'State Bank of India', tv:'NSE:SBIN' },
+    { symbol:'LT', name:'Larsen & Toubro', tv:'NSE:LT' },
+    { symbol:'HINDUNILVR', name:'Hindustan Unilever', tv:'NSE:HINDUNILVR' },
+    { symbol:'AXISBANK', name:'Axis Bank', tv:'NSE:AXISBANK' },
+    { symbol:'KOTAKBANK', name:'Kotak Mahindra Bank', tv:'NSE:KOTAKBANK' },
+    { symbol:'BAJFINANCE', name:'Bajaj Finance', tv:'NSE:BAJFINANCE' },
+    { symbol:'MARUTI', name:'Maruti Suzuki', tv:'NSE:MARUTI' },
+    { symbol:'SUNPHARMA', name:'Sun Pharma', tv:'NSE:SUNPHARMA' },
+    { symbol:'TITAN', name:'Titan Company', tv:'NSE:TITAN' },
+  ],
+  MIDCAP: [
+    { symbol:'FEDERALBNK', name:'Federal Bank', tv:'NSE:FEDERALBNK' },
+    { symbol:'PERSISTENT', name:'Persistent Systems', tv:'NSE:PERSISTENT' },
+    { symbol:'COFORGE', name:'Coforge', tv:'NSE:COFORGE' },
+    { symbol:'DIXON', name:'Dixon Technologies', tv:'NSE:DIXON' },
+    { symbol:'POLYCAB', name:'Polycab India', tv:'NSE:POLYCAB' },
+    { symbol:'VOLTAS', name:'Voltas', tv:'NSE:VOLTAS' },
+    { symbol:'AUBANK', name:'AU Small Finance Bank', tv:'NSE:AUBANK' },
+    { symbol:'MPHASIS', name:'Mphasis', tv:'NSE:MPHASIS' },
+    { symbol:'ASHOKLEY', name:'Ashok Leyland', tv:'NSE:ASHOKLEY' },
+    { symbol:'BHARATFORG', name:'Bharat Forge', tv:'NSE:BHARATFORG' },
+    { symbol:'MAXHEALTH', name:'Max Healthcare', tv:'NSE:MAXHEALTH' },
+    { symbol:'ASTRAL', name:'Astral', tv:'NSE:ASTRAL' },
+  ],
+  SMALLCAP: [
+    { symbol:'LAURUSLABS', name:'Laurus Labs', tv:'NSE:LAURUSLABS' },
+    { symbol:'KEC', name:'KEC International', tv:'NSE:KEC' },
+    { symbol:'CENTURYPLY', name:'Century Plyboards', tv:'NSE:CENTURYPLY' },
+    { symbol:'DEEPAKNTR', name:'Deepak Nitrite', tv:'NSE:DEEPAKNTR' },
+    { symbol:'PVRINOX', name:'PVR INOX', tv:'NSE:PVRINOX' },
+    { symbol:'ZENSARTECH', name:'Zensar Technologies', tv:'NSE:ZENSARTECH' },
+    { symbol:'GRANULES', name:'Granules India', tv:'NSE:GRANULES' },
+    { symbol:'RADICO', name:'Radico Khaitan', tv:'NSE:RADICO' },
+    { symbol:'KPITTECH', name:'KPIT Technologies', tv:'NSE:KPITTECH' },
+    { symbol:'TANLA', name:'Tanla Platforms', tv:'NSE:TANLA' },
+    { symbol:'HAPPSTMNDS', name:'Happiest Minds', tv:'NSE:HAPPSTMNDS' },
+    { symbol:'IDFC', name:'IDFC Ltd', tv:'NSE:IDFC' },
+  ],
+}
+state.stockCap = 'LARGECAP'
+
+function renderStockList() {
+  const box = $('stockList')
+  if (!box) return
+  const q = String($('stockSearch')?.value || '').trim().toUpperCase()
+  const list = (STOCK_LISTS[state.stockCap] || []).filter(s => !q || s.symbol.includes(q) || s.name.toUpperCase().includes(q))
+  if (!list.length) { box.innerHTML = '<p class="muted small">No stocks match.</p>'; return }
+  box.innerHTML = list.map(s => `
+    <div class="stock-row">
+      <button type="button" class="stock-pick" data-symbol="${esc(s.symbol)}" data-tv="${esc(s.tv)}" data-name="${esc(s.name)}">
+        <span class="stock-symbol">${esc(s.symbol)}</span>
+        <span class="muted small">${esc(s.name)}</span>
+      </button>
+      <div class="row-actions">
+        <button type="button" class="ghost small-btn stock-chart" data-symbol="${esc(s.symbol)}" data-tv="${esc(s.tv)}" data-name="${esc(s.name)}">Chart</button>
+      </div>
+    </div>`).join('')
+  box.querySelectorAll('.stock-pick').forEach(btn => btn.addEventListener('click', () => selectStock(btn.dataset, false)))
+  box.querySelectorAll('.stock-chart').forEach(btn => btn.addEventListener('click', (e) => { e.stopPropagation(); selectStock(btn.dataset, true) }))
+}
+
+async function selectStock(meta, chartOnly) {
+  const symbol = meta.symbol
+  const name = meta.name || symbol
+  const tv = meta.tv || `NSE:${symbol}`
+  $('selectedInstrument').textContent = `Selected: ${symbol} · ${name} (resolving security ID...)`
+  showStockChart(tv, `${symbol} · ${name}`)
+  if (chartOnly) return
+  try {
+    const out = await api(`/api/instruments/search?q=${encodeURIComponent(symbol)}&exchange=NSE&limit=20`)
+    const match = (out.results || []).find(r => r.symbol === symbol && r.segment === 'E' && r.exchange === 'NSE') || (out.results || []).find(r => r.segment === 'E')
+    if (!match) throw new Error(`Could not resolve ${symbol} on Dhan. Try manual search.`)
+    $('securityId').value = match.securityId
+    $('exchangeSegment').value = match.exchangeSegment || 'NSE_EQ'
+    $('productType').value = 'CNC'
+    state.currentLotSize = 1
+    $('lots').value = 1
+    updateLotHint(1)
+    $('selectedInstrument').textContent = `Selected: ${match.symbol} · ${match.name || name} (${match.exchangeSegment}) · Security ${match.securityId}`
+  } catch (err) {
+    $('selectedInstrument').textContent = `Chart opened for ${symbol}, but order select failed: ${err.message}`
+  }
+}
+
+function showStockChart(tvSymbol, title) {
+  const wrap = $('chartWrap')
+  const frame = $('chartFrame')
+  if (!wrap || !frame) return
+  const url = `https://s.tradingview.com/widgetembed/?frameElementId=chartFrame&symbol=${encodeURIComponent(tvSymbol)}&interval=D&hidesidetoolbar=0&symboledit=1&saveimage=0&toolbarbg=0b1220&studies=[]&theme=dark&style=1&timezone=Asia%2FKolkata&withdateranges=1&hidevolume=0&allow_symbol_change=1&watchlist=${encodeURIComponent(tvSymbol)}`
+  frame.src = url
+  $('chartTitle').textContent = title || tvSymbol
+  const ext = $('chartExternal')
+  if (ext) ext.href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tvSymbol)}`
+  wrap.hidden = false
+}
+function hideStockChart() {
+  const wrap = $('chartWrap'); const frame = $('chartFrame')
+  if (frame) frame.src = 'about:blank'
+  if (wrap) wrap.hidden = true
+}
 
 function pickAroundAtm(strikes, spot) {
   if (!strikes.length) return []
