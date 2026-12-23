@@ -561,7 +561,10 @@ app.post('/api/auth/dhan/consent', async (req, res) => {
       loginUrl: `https://auth.dhan.co/login/consentApp-login?consentAppId=${encodeURIComponent(consentAppId)}`,
     })
   } catch (err) {
-    res.status(502).json({ error: err.message })
+    const hint = err.status === 401
+      ? 'Dhan rejected the API Key / API Secret (HTTP 401). Check that both are the exact app_id + app_secret pair from the same Dhan developer app, and that your Client ID matches.'
+      : err.message
+    res.status(502).json({ error: hint })
   }
 })
 
@@ -591,7 +594,10 @@ app.post('/api/auth/dhan/connect', async (req, res) => {
       accounts: publicAccounts(await getUserAccounts(req)),
     })
   } catch (err) {
-    res.status(502).json({ error: err.message })
+    const hint = err.status === 401
+      ? 'Dhan rejected the Token ID exchange (HTTP 401). The tokenId is single-use and expires in minutes — start again with "Get Dhan login link", log in fresh, and paste the new tokenId (with the same API Key + Secret).'
+      : err.message
+    res.status(502).json({ error: hint })
   }
 })
 
