@@ -71,24 +71,8 @@
               <input id="acctClientId" inputmode="numeric" value="1101569904" autocomplete="off" />
             </label>
             <label class="span-2">
-              <span>Dhan access token</span>
-              <input id="acctToken" type="password" placeholder="paste access token" autocomplete="off" />
-              <span class="token-actions">
-                <button id="updateTokenBtn" class="ghost small-btn" type="button">Update Token</button>
-                <button id="checkTokenBtn" class="ghost small-btn" type="button">Check Token</button>
-              </span>
-            </label>
-            <label class="span-2">
-              <span>Dhan API key (app_id)</span>
-              <input id="acctApiKey" type="password" placeholder="paste API key — leave access token blank to use this" autocomplete="off" />
-            </label>
-            <label class="span-2">
-              <span>Dhan API secret (app_secret)</span>
-              <input id="acctApiSecret" type="password" placeholder="needed to connect with API key" autocomplete="off" />
-            </label>
-            <label class="span-2">
-              <span>Token ID from Dhan login redirect</span>
-              <input id="acctTokenId" placeholder="paste tokenId from the redirect URL" autocomplete="off" />
+              <span>Dhan access token / API key</span>
+              <input id="acctToken" type="password" placeholder="paste access token or API key" autocomplete="off" />
             </label>
             <label>
               <span>Qty multiplier</span>
@@ -99,13 +83,32 @@
               <input id="acctIp" placeholder="auto-detected or enter manually" autocomplete="off" />
             </label>
             <div class="form-actions">
-              <button id="checkConnection" class="ghost" type="button">Connect (token / API key)</button>
-              <button id="dhanConsentBtn" class="ghost" type="button">Get Dhan login link</button>
-              <button id="dhanConnectBtn" class="ghost" type="button">Connect with API key</button>
+              <button id="checkConnection" class="ghost" type="button">Check connection</button>
               <button id="saveAccount" type="button">Save account</button>
             </div>
           </div>
-          <p class="hint" id="accountFormStatus">Use either the access token or the API key field. Credentials are stored in your private workspace and never sent back to the browser.</p>
+          <p class="hint" id="accountFormStatus">Paste your Dhan access token (or API key) above. Credentials stay in your private workspace and are never sent back to the browser.</p>
+          <details class="oauth-details">
+            <summary>Connect using API Key + API Secret instead</summary>
+            <div class="grid account-form">
+              <label class="span-2">
+                <span>Dhan API key (app_id)</span>
+                <input id="acctApiKey" type="password" placeholder="paste API key" autocomplete="off" />
+              </label>
+              <label class="span-2">
+                <span>Dhan API secret (app_secret)</span>
+                <input id="acctApiSecret" type="password" placeholder="paste API secret" autocomplete="off" />
+              </label>
+              <label class="span-2">
+                <span>Token ID from Dhan login redirect</span>
+                <input id="acctTokenId" placeholder="paste tokenId from redirect URL" autocomplete="off" />
+              </label>
+              <div class="form-actions">
+                <button id="dhanConsentBtn" class="ghost" type="button">Get Dhan login link</button>
+                <button id="dhanConnectBtn" class="ghost" type="button">Connect with API key</button>
+              </div>
+            </div>
+          </details>
         </details>
       </section>
 
