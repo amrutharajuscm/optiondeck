@@ -153,11 +153,18 @@
         <div id="chartWrap" class="chart-wrap" hidden>
           <div class="panel-head">
             <span id="chartTitle" class="muted small"></span>
-            <div class="row-actions">
-              <select id="chartMode" class="small-select">
-                <option value="intraday">Intraday (5m)</option>
-                <option value="historical">Daily</option>
-              </select>
+            <div class="row-actions chart-actions">
+              <div class="segmented small-seg chart-intervals" id="chartIntervals">
+                <button type="button" data-interval="15" class="active">15M</button>
+                <button type="button" data-interval="30">30M</button>
+                <button type="button" data-interval="60">1H</button>
+                <button type="button" data-interval="1D">1D</button>
+                <button type="button" data-interval="1W">1W</button>
+                <button type="button" data-interval="1M">1M</button>
+              </div>
+              <button id="chartScrollLeft" class="ghost small-btn" type="button" title="Scroll left">◀</button>
+              <button id="chartScrollRight" class="ghost small-btn" type="button" title="Scroll right">▶</button>
+              <button id="chartLatestBtn" class="ghost small-btn" type="button" title="Go to latest">Latest</button>
               <button id="chartRefreshBtn" class="ghost small-btn" type="button">Refresh</button>
               <button id="closeChartBtn" class="ghost small-btn" type="button">Close</button>
             </div>

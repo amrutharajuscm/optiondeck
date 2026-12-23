@@ -499,8 +499,25 @@ function bindStockUi() {
   if (search) search.addEventListener('input', renderStockList)
   const close = $('closeChartBtn')
   if (close) close.addEventListener('click', hideStockChart)
-  const mode = $('chartMode')
-  if (mode) mode.addEventListener('change', () => { if (state.chart) loadChart() })
+
+  const intervalWrap = $('chartIntervals')
+  if (intervalWrap) {
+    intervalWrap.querySelectorAll('button[data-interval]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.chartInterval = btn.dataset.interval
+        intervalWrap.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.interval === state.chartInterval))
+        state.chartOffset = 0
+        if (state.chart) loadChart()
+      })
+    })
+  }
+  const left = $('chartScrollLeft')
+  if (left) left.addEventListener('click', () => scrollChart(1))   // older candles
+  const right = $('chartScrollRight')
+  if (right) right.addEventListener('click', () => scrollChart(-1)) // newer candles
+  const latest = $('chartLatestBtn')
+  if (latest) latest.addEventListener('click', () => { state.chartOffset = 0; drawCandles(state._lastCandles || []) })
+
   const refresh = $('chartRefreshBtn')
   if (refresh) refresh.addEventListener('click', () => { if (state.chart) loadChart() })
   window.addEventListener('resize', () => { if (state.chart && !$('chartWrap').hidden) drawCandles(state._lastCandles || []) })
@@ -746,8 +763,20 @@ function showChartError(message) {
   drawCandles([])
 }
 
+state.chartInterval = state.chartInterval || '15'
+state.chartOffset = state.chartOffset || 0
+
+function chartIntervalLabel(v) {
+  return ({'15':'15 min','30':'30 min','60':'1 hour','1D':'1 day','1W':'1 week','1M':'1 month'})[v] || v
+}
+
+function visibleCandleCount(width) {
+  return Math.max(30, Math.min(160, Math.floor((width - 80) / 10)))
+}
+
 async function showStockChart(target) {
   state.chart = target
+  state.chartOffset = 0
   const wrap = $('chartWrap')
   if (wrap) wrap.hidden = false
   $('chartTitle').textContent = `${target.symbol} · ${target.name || ''} (Dhan data)`
@@ -760,8 +789,8 @@ async function showStockChart(target) {
 async function loadChart() {
   const target = state.chart
   if (!target) return
-  const mode = $('chartMode')?.value || 'intraday'
-  $('chartStatus').textContent = `Loading ${mode} candles from Dhan...`
+  const interval = state.chartInterval || '15'
+  $('chartStatus').textContent = `Loading ${chartIntervalLabel(interval)} candles from Dhan...`
   $('chartStatus').className = 'hint'
   try {
     const out = await api('/api/charts/candles', {
@@ -770,23 +799,37 @@ async function loadChart() {
         securityId: target.securityId,
         exchangeSegment: target.exchangeSegment,
         instrument: target.instrument || 'EQUITY',
-        mode,
+        interval,
       }),
     })
     const candles = out.candles || []
     if (!candles.length) {
-      showChartError('No candle data returned from Dhan for this instrument/timeframe.')
+      state._lastCandles = []
+      showChartError('No candle data returned from Dhan for this interval.')
       return
     }
     state._lastCandles = candles
+    state.chartOffset = Math.min(state.chartOffset || 0, Math.max(0, candles.length - 1))
     drawCandles(candles)
     const last = candles[candles.length - 1]
-    $('chartStatus').textContent = `Showing ${candles.length} ${mode === 'historical' ? 'daily' : '5-min'} candles from Dhan (${out.account || 'account'}). LTP/close: ${Number(last.c).toFixed(2)}`
+    $('chartStatus').textContent = `Showing ${chartIntervalLabel(interval)} candles from Dhan (${out.account || 'account'}). Latest close: ${Number(last.c).toFixed(2)}`
     $('chartStatus').className = 'hint ok'
     $('chartEmpty').hidden = true
   } catch (err) {
+    state._lastCandles = []
     showChartError(err.message || 'Failed to load chart')
   }
+}
+
+function scrollChart(direction) {
+  const candles = state._lastCandles || []
+  if (!candles.length) return
+  const canvas = $('chartCanvas')
+  const width = canvas?.parentElement?.clientWidth || 800
+  const visible = visibleCandleCount(width)
+  const maxOffset = Math.max(0, candles.length - visible)
+  state.chartOffset = Math.max(0, Math.min(maxOffset, (state.chartOffset || 0) + direction * Math.max(5, Math.floor(visible * 0.4))))
+  drawCandles(candles)
 }
 
 function drawCandles(candles) {
@@ -813,11 +856,19 @@ function drawCandles(candles) {
   }
   if (empty) empty.hidden = true
 
+  const visible = visibleCandleCount(w)
+  const maxOffset = Math.max(0, candles.length - visible)
+  state.chartOffset = Math.max(0, Math.min(maxOffset, state.chartOffset || 0))
+  const end = candles.length - state.chartOffset
+  const start = Math.max(0, end - visible)
+  const view = candles.slice(start, end)
+  if (!view.length) return
+
   const pad = { left: 10, right: 58, top: 14, bottom: 24 }
   const plotW = w - pad.left - pad.right
   const plotH = h - pad.top - pad.bottom
-  const highs = candles.map(c => c.h)
-  const lows = candles.map(c => c.l)
+  const highs = view.map(c => c.h)
+  const lows = view.map(c => c.l)
   let min = Math.min(...lows)
   let max = Math.max(...highs)
   if (!Number.isFinite(min) || !Number.isFinite(max) || min === max) { min -= 1; max += 1; }
@@ -825,9 +876,9 @@ function drawCandles(candles) {
   min -= range * 0.05
   max += range * 0.05
   const yFor = (price) => pad.top + (max - price) * (plotH / (max - min || 1))
-  const n = candles.length
+  const n = view.length
   const step = plotW / Math.max(n, 1)
-  const bodyW = Math.max(2, Math.min(12, step * 0.6))
+  const bodyW = Math.max(2, Math.min(12, step * 0.62))
 
   // grid
   ctx.strokeStyle = '#1f2a44'
@@ -835,24 +886,22 @@ function drawCandles(candles) {
   ctx.fillStyle = '#9fb0d0'
   ctx.font = '11px sans-serif'
   for (let i = 0; i <= 4; i++) {
-    const price = min + (range * 1.1) * (i / 4)
+    const price = min + (max - min) * (i / 4)
     const y = yFor(price)
     ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke()
     ctx.fillText(price.toFixed(2), w - pad.right + 4, y + 4)
   }
 
-  candles.forEach((c, i) => {
+  view.forEach((c, i) => {
     const x = pad.left + i * step + step / 2
     const up = c.c >= c.o
     const color = up ? '#2dd4bf' : '#fb7185'
     ctx.strokeStyle = color
     ctx.fillStyle = color
-    // wick
     ctx.beginPath()
     ctx.moveTo(x, yFor(c.h))
     ctx.lineTo(x, yFor(c.l))
     ctx.stroke()
-    // body
     const yOpen = yFor(c.o)
     const yClose = yFor(c.c)
     const top = Math.min(yOpen, yClose)
@@ -860,14 +909,28 @@ function drawCandles(candles) {
     ctx.fillRect(x - bodyW / 2, top, bodyW, bh)
   })
 
-  // x labels (few)
+  // x labels
   ctx.fillStyle = '#9fb0d0'
-  const labelEvery = Math.max(1, Math.floor(n / 5))
+  const labelEvery = Math.max(1, Math.floor(n / 6))
+  const isIntraday = ['15','30','60'].includes(state.chartInterval)
   for (let i = 0; i < n; i += labelEvery) {
     const x = pad.left + i * step + step / 2
-    const d = new Date(candles[i].t * (String(candles[i].t).length > 10 ? 1 : 1000))
-    const label = isNaN(d.getTime()) ? '' : (String(candles[i].t).length > 10 ? d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'2-digit',month:'short'}))
-    ctx.fillText(label, Math.max(pad.left, x - 18), h - 6)
+    const d = new Date(view[i].t * 1000)
+    const label = isNaN(d.getTime()) ? '' : (isIntraday
+      ? d.toLocaleString('en-IN', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' })
+      : d.toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'2-digit' }))
+    ctx.fillText(label, Math.max(pad.left, x - 24), h - 6)
+  }
+
+  // range hint
+  const a = view[0], b = view[view.length - 1]
+  const fmt = (ts) => {
+    const d = new Date(ts * 1000); if (isNaN(d.getTime())) return '';
+    return isIntraday ? d.toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})
+  }
+  const status = $('chartStatus')
+  if (status && status.className.includes('ok')) {
+    status.textContent = `${chartIntervalLabel(state.chartInterval)} · ${fmt(a.t)} → ${fmt(b.t)} · ${candles.length} candles loaded (scroll to view older/newer). Latest close: ${Number(candles[candles.length-1].c).toFixed(2)}`
   }
 }
 

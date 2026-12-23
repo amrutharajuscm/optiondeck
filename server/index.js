@@ -1080,19 +1080,43 @@ app.post('/api/charts/candles', async (req, res) => {
   const securityId = String(body.securityId || '').trim()
   const exchangeSegment = String(body.exchangeSegment || 'NSE_EQ').toUpperCase()
   const instrument = String(body.instrument || 'EQUITY').toUpperCase()
-  const mode = String(body.mode || 'intraday').toLowerCase() === 'historical' ? 'historical' : 'intraday'
+  const interval = String(body.interval || '15').toUpperCase()
   if (!/^\d+$/.test(securityId)) return res.status(400).json({ error: 'securityId is required' })
+
+  const allowed = new Set(['15','30','60','1D','1W','1M'])
+  if (!allowed.has(interval)) return res.status(400).json({ error: 'Unsupported interval' })
 
   const now = new Date()
   const istOffsetMs = 330 * 60 * 1000
   const istNow = new Date(now.getTime() + istOffsetMs)
-  const toDate = istNow.toISOString().slice(0, 10)
-  const from = new Date(istNow.getTime() - (mode === 'historical' ? 120 : 5) * 24 * 60 * 60 * 1000)
-  const fromDate = from.toISOString().slice(0, 10)
+  const fmt = (d) => new Date(d.getTime()).toISOString().slice(0, 10)
+  const toDate = fmt(istNow)
+
+  let mode = 'intraday'
+  let fromDate = toDate
+  let intradayInterval = '15'
+  let aggregate = null
+
+  if (interval === '15' || interval === '30' || interval === '60') {
+    mode = 'intraday'
+    intradayInterval = interval
+    fromDate = fmt(new Date(istNow.getTime() - 10 * 24 * 60 * 60 * 1000))
+  } else if (interval === '1D') {
+    mode = 'historical'
+    fromDate = fmt(new Date(istNow.getTime() - 365 * 24 * 60 * 60 * 1000))
+  } else if (interval === '1W') {
+    mode = 'historical'
+    fromDate = fmt(new Date(istNow.getTime() - 730 * 24 * 60 * 60 * 1000))
+    aggregate = 'week'
+  } else if (interval === '1M') {
+    mode = 'historical'
+    fromDate = fmt(new Date(istNow.getTime() - 1825 * 24 * 60 * 60 * 1000))
+    aggregate = 'month'
+  }
 
   const payload = mode === 'historical'
     ? { securityId, exchangeSegment, instrument, expiryCode: 0, oi: false, fromDate, toDate }
-    : { securityId, exchangeSegment, instrument, interval: '5', oi: false, fromDate: toDate, toDate }
+    : { securityId, exchangeSegment, instrument, interval: intradayInterval, oi: false, fromDate, toDate }
 
   const ordered = [...accounts.filter(a => a.env === 'live'), ...accounts.filter(a => a.env !== 'live')]
   const errors = []
@@ -1101,8 +1125,9 @@ app.post('/api/charts/candles', async (req, res) => {
       const raw = mode === 'historical'
         ? await dhan.getHistoricalCandles(account, payload)
         : await dhan.getIntradayCandles(account, payload)
-      const candles = normalizeCandles(raw)
-      return res.json({ ok: true, mode, securityId, exchangeSegment, instrument, account: account.label, candles })
+      let candles = normalizeCandles(raw)
+      if (aggregate) candles = aggregateCandles(candles, aggregate)
+      return res.json({ ok: true, mode, interval, securityId, exchangeSegment, instrument, account: account.label, candles })
     } catch (err) {
       errors.push({ label: account.label, code: err.code || null, message: err.message })
     }
@@ -1112,22 +1137,59 @@ app.post('/api/charts/candles', async (req, res) => {
 
 function normalizeCandles(raw) {
   if (!raw || typeof raw !== 'object') return []
+  let out = []
   if (Array.isArray(raw)) {
-    return raw.map(c => {
-      if (Array.isArray(c)) return { t: c[0], o: +c[1], h: +c[2], l: +c[3], c: +c[4], v: +(c[5]||0) }
-      return { t: c.timestamp || c.time || c.start_Time, o: +(c.open ?? c.o), h: +(c.high ?? c.h), l: +(c.low ?? c.l), c: +(c.close ?? c.c), v: +(c.volume ?? c.v ?? 0) }
-    }).filter(x => Number.isFinite(x.c))
+    out = raw.map(c => {
+      if (Array.isArray(c)) return { t: Number(c[0]), o: +c[1], h: +c[2], l: +c[3], c: +c[4], v: +(c[5]||0) }
+      return { t: Number(c.timestamp || c.time || c.start_Time), o: +(c.open ?? c.o), h: +(c.high ?? c.h), l: +(c.low ?? c.l), c: +(c.close ?? c.c), v: +(c.volume ?? c.v ?? 0) }
+    })
+  } else {
+    const t = raw.timestamp || raw.time || raw.t || []
+    const o = raw.open || raw.o || []
+    const h = raw.high || raw.h || []
+    const l = raw.low || raw.l || []
+    const c = raw.close || raw.c || []
+    const v = raw.volume || raw.v || []
+    const n = Math.min(t.length, o.length, h.length, l.length, c.length)
+    for (let i = 0; i < n; i++) out.push({ t: Number(t[i]), o: +o[i], h: +h[i], l: +l[i], c: +c[i], v: +(v[i] || 0) })
   }
-  const t = raw.timestamp || raw.time || raw.t || []
-  const o = raw.open || raw.o || []
-  const h = raw.high || raw.h || []
-  const l = raw.low || raw.l || []
-  const c = raw.close || raw.c || []
-  const v = raw.volume || raw.v || []
-  const n = Math.min(t.length, o.length, h.length, l.length, c.length)
+  return out
+    .filter(x => Number.isFinite(x.c) && Number.isFinite(x.t))
+    .map(x => ({ ...x, t: x.t > 1e12 ? Math.floor(x.t/1000) : x.t }))
+    .sort((a,b) => a.t - b.t)
+}
+
+function aggregateCandles(candles, bucket) {
+  if (!candles.length) return []
   const out = []
-  for (let i = 0; i < n; i++) out.push({ t: t[i], o: +o[i], h: +h[i], l: +l[i], c: +c[i], v: +(v[i] || 0) })
-  return out.filter(x => Number.isFinite(x.c))
+  let cur = null
+  let curKey = null
+  for (const c of candles) {
+    const d = new Date(c.t * 1000)
+    let key
+    if (bucket === 'month') {
+      key = `${d.getUTCFullYear()}-${d.getUTCMonth()}`
+    } else {
+      // week bucket (ISO-ish): use Monday-based week key
+      const day = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
+      const wd = (day.getUTCDay() + 6) % 7
+      day.setUTCDate(day.getUTCDate() - wd)
+      key = day.toISOString().slice(0,10)
+    }
+    if (key !== curKey) {
+      if (cur) out.push(cur)
+      cur = { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 }
+      curKey = key
+    } else {
+      cur.h = Math.max(cur.h, c.h)
+      cur.l = Math.min(cur.l, c.l)
+      cur.c = c.c
+      cur.v = (cur.v || 0) + (c.v || 0)
+      // keep first candle's t as bucket start
+    }
+  }
+  if (cur) out.push(cur)
+  return out
 }
 
 // Page-level gate: the dashboard needs a session; the login page is shown otherwise.
