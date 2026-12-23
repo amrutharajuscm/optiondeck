@@ -9,7 +9,7 @@ export function normalizeAccounts(list) {
     const accessToken = String(raw?.accessToken || '').trim()
     if (!label) throw new Error(`account #${index + 1} needs a label`)
     if (!/^\d+$/.test(clientId)) throw new Error(`account "${label}" needs a numeric clientId`)
-    if (accessToken.length < 8) throw new Error(`account "${label}" needs an accessToken or API key`)
+    if (accessToken.length < 20) throw new Error(`account "${label}" needs an accessToken`)
     if (seen.has(label)) throw new Error(`duplicate account label: ${label}`)
     seen.add(label)
     const multiplier = Number(raw?.quantityMultiplier ?? 1)

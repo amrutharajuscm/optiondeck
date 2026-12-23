@@ -447,6 +447,17 @@ app.get('/api/health', async (req, res) => {
   res.json({ ok: true, mode: dhan.getMode(), accounts: accounts.length })
 })
 
+// Diagnostic: shows the outbound IP used by this serverless instance (Vercel uses a rotating pool).
+app.get('/api/egress-ip', async (_req, res) => {
+  try {
+    const r = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) })
+    const json = await r.json()
+    res.json({ ok: true, ip: json.ip || null })
+  } catch (err) {
+    res.status(502).json({ error: err.message })
+  }
+})
+
 app.get('/api/config', async (req, res) => {
   const accounts = await getUserAccounts(req)
   res.json({
@@ -543,73 +554,15 @@ app.post('/api/accounts/set-ip', async (req, res) => {
   }
 })
 
-// Connect using Dhan API Key (app_id) + API Secret (app_secret) via official OAuth consent.
-app.post('/api/auth/dhan/consent', async (req, res) => {
-  const body = req.body || {}
-  const clientId = String(body.clientId || '').trim()
-  const apiKey = String(body.apiKey || '').trim()
-  const apiSecret = String(body.apiSecret || '').trim()
-  if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Client ID must be numeric' })
-  if (!apiKey || !apiSecret) return res.status(400).json({ error: 'Enter both your Dhan API Key and API Secret.' })
-  try {
-    const out = await dhan.generateDhanConsent({ clientId, apiKey, apiSecret })
-    const consentAppId = out?.consentAppId || out?.data?.consentAppId
-    if (!consentAppId) throw new Error(out?.message || 'Dhan did not return a consent ID')
-    res.json({
-      ok: true,
-      consentAppId,
-      loginUrl: `https://auth.dhan.co/login/consentApp-login?consentAppId=${encodeURIComponent(consentAppId)}`,
-    })
-  } catch (err) {
-    const hint = err.status === 401
-      ? 'Dhan rejected the API Key / API Secret (HTTP 401). Check that both are the exact app_id + app_secret pair from the same Dhan developer app, and that your Client ID matches.'
-      : err.message
-    res.status(502).json({ error: hint })
-  }
-})
-
-app.post('/api/auth/dhan/connect', async (req, res) => {
-  const body = req.body || {}
-  const label = String(body.label || '').trim()
-  const clientId = String(body.clientId || '').trim()
-  const apiKey = String(body.apiKey || '').trim()
-  const apiSecret = String(body.apiSecret || '').trim()
-  const tokenId = String(body.tokenId || '').trim()
-  if (!label || !/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Label and numeric Client ID are required' })
-  if (!apiKey || !apiSecret || !tokenId) return res.status(400).json({ error: 'API Key, API Secret and Token ID are required' })
-  try {
-    const out = await dhan.consumeDhanConsent({ tokenId, apiKey, apiSecret })
-    const accessToken = String(out?.accessToken || out?.data?.accessToken || out?.token || '').trim()
-    if (!accessToken) throw new Error(out?.message || 'Dhan did not return an access token for this Token ID')
-    const existing = (await getUserAccounts(req)).find(a => a.label === label)
-    const quantityMultiplier = existing?.quantityMultiplier ?? 1
-    const env = String(body.env || existing?.env || process.env.DHAN_ENV || 'sandbox').toLowerCase()
-    await saveAccount(req.user.id, { label, clientId, accessToken, quantityMultiplier, env })
-    const account = { label, clientId, accessToken, quantityMultiplier, env }
-    const check = await checkOne(account)
-    res.json({
-      ...check,
-      env: check.ok ? env : null,
-      tokenExpiry: tokenExpiry(accessToken),
-      accounts: publicAccounts(await getUserAccounts(req)),
-    })
-  } catch (err) {
-    const hint = err.status === 401
-      ? 'Dhan rejected the Token ID exchange (HTTP 401). The tokenId is single-use and expires in minutes — start again with "Get Dhan login link", log in fresh, and paste the new tokenId (with the same API Key + Secret).'
-      : err.message
-    res.status(502).json({ error: hint })
-  }
-})
-
 app.post('/api/accounts/connect', async (req, res) => {
   const body = req.body || {}
   const label = String(body.label || '').trim()
   const existing = label ? await (await import('./accounts.js')).getAccount(req.user.id, label) : null
   const clientId = String(body.clientId || existing?.clientId || '').trim()
-  const accessToken = String(body.accessToken || body.apiKey || '').trim() || existing?.accessToken || ''
+  const accessToken = String(body.accessToken || '').trim() || existing?.accessToken || ''
 
   if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'Client ID must be numeric' })
-  if (accessToken.length < 8) return res.status(400).json({ error: 'Paste the access token or API key to check the connection' })
+  if (accessToken.length < 20) return res.status(400).json({ error: 'Paste the access token to check the connection' })
   if (!validateAccessToken(accessToken)) {
     return res.status(400).json({ error: 'Access token contains invalid characters. Copy it again from Dhan Web — no ₹ symbol or hidden characters.' })
   }
@@ -630,9 +583,6 @@ app.post('/api/accounts/connect', async (req, res) => {
     }
   }
 
-  const apiKeyHint = body.apiKey && !body.accessToken
-    ? ['A Dhan API Key (app_id) cannot be used directly as an access-token. Use "Connect with API Key + Secret" below, or paste your generated access token.']
-    : []
   res.json({
     ...last,
     ok: false,
@@ -641,7 +591,6 @@ app.post('/api/accounts/connect', async (req, res) => {
     attempted,
     errors: [
       `Token rejected by both LIVE and SANDBOX.`,
-      ...apiKeyHint,
       ...attempted.map(a => `${a.env.toUpperCase()}: ${a.errors.join(' | ')}`),
     ],
   })
@@ -651,7 +600,7 @@ app.post('/api/accounts', async (req, res) => {
   const body = req.body || {}
   const label = String(body.label || '').trim()
   const clientId = String(body.clientId || '').trim()
-  const accessToken = String(body.accessToken || body.apiKey || '').trim()
+  const accessToken = String(body.accessToken || '').trim()
   const quantityMultiplier = body.quantityMultiplier === '' || body.quantityMultiplier === undefined
     ? 1
     : Number(body.quantityMultiplier)
@@ -662,9 +611,9 @@ app.post('/api/accounts', async (req, res) => {
     return res.status(400).json({ error: 'label must be 1-40 chars (letters, numbers, space, dot, underscore, dash)' })
   }
   if (!/^\d+$/.test(clientId)) return res.status(400).json({ error: 'clientId must be numeric' })
-  if (accessToken.length < 8) return res.status(400).json({ error: 'Access token / API key looks too short' })
+  if (accessToken.length < 20) return res.status(400).json({ error: 'accessToken looks too short' })
   if (!validateAccessToken(accessToken)) {
-    return res.status(400).json({ error: 'Access token / API key contains invalid characters (non-ASCII). Copy the raw credential from Dhan Web — do not include the ₹ symbol or any hidden characters.' })
+    return res.status(400).json({ error: 'accessToken contains invalid characters (non-ASCII). Copy the raw token from Dhan Web — do not include the ₹ symbol or any hidden characters.' })
   }
   if (!Number.isFinite(quantityMultiplier) || quantityMultiplier <= 0) {
     return res.status(400).json({ error: 'quantityMultiplier must be > 0' })

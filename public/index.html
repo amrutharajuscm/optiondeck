@@ -71,8 +71,8 @@
               <input id="acctClientId" inputmode="numeric" value="1101569904" autocomplete="off" />
             </label>
             <label class="span-2">
-              <span>Dhan access token / API key</span>
-              <input id="acctToken" type="password" placeholder="paste access token or API key" autocomplete="off" />
+              <span>Dhan access token</span>
+              <input id="acctToken" type="password" placeholder="paste access token" autocomplete="off" />
             </label>
             <label>
               <span>Qty multiplier</span>
@@ -87,28 +87,7 @@
               <button id="saveAccount" type="button">Save account</button>
             </div>
           </div>
-          <p class="hint" id="accountFormStatus">Paste your Dhan access token (or API key) above. Credentials stay in your private workspace and are never sent back to the browser.</p>
-          <details class="oauth-details">
-            <summary>Connect using API Key + API Secret instead</summary>
-            <div class="grid account-form">
-              <label class="span-2">
-                <span>Dhan API key (app_id)</span>
-                <input id="acctApiKey" type="password" placeholder="paste API key" autocomplete="off" />
-              </label>
-              <label class="span-2">
-                <span>Dhan API secret (app_secret)</span>
-                <input id="acctApiSecret" type="password" placeholder="paste API secret" autocomplete="off" />
-              </label>
-              <label class="span-2">
-                <span>Token ID from Dhan login redirect</span>
-                <input id="acctTokenId" placeholder="paste tokenId from redirect URL" autocomplete="off" />
-              </label>
-              <div class="form-actions">
-                <button id="dhanConsentBtn" class="ghost" type="button">Get Dhan login link</button>
-                <button id="dhanConnectBtn" class="ghost" type="button">Connect with API key</button>
-              </div>
-            </div>
-          </details>
+          <p class="hint" id="accountFormStatus">Paste your Dhan access token above. Credentials stay in your private workspace and are never sent back to the browser.</p>
         </details>
       </section>
 

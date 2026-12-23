@@ -254,7 +254,7 @@ async function saveAccount() {
   if (!/^\d+$/.test(payload.clientId)) return setFormStatus('Client ID must be numeric.', 'bad')
 
   const existing = state.config.accounts.find(a => a.label === payload.label)
-  if (!payload.accessToken && !existing) return setFormStatus('Paste a Dhan access token or API key for a new account.', 'bad')
+  if (!payload.accessToken && !existing) return setFormStatus('Paste the Dhan access token for a new account.', 'bad')
   if (state.lastEnv) payload.env = state.lastEnv
 
   const button = $('saveAccount')
@@ -300,6 +300,7 @@ async function checkConnection() {
       ? new Date(out.tokenExpiry).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
       : 'unknown'
     let note = `${out.env.toUpperCase()} · ${name} · ${balance} · ${ip} · token till ${expiry}`
+    if (out.ip?.detectedIP) note += ` · detected IP: ${out.ip.detectedIP}`
     if (out.env === 'live' && !state.config.livePlacementAllowed) {
       note += ' — real orders stay blocked until ALLOW_LIVE=true'
     }
@@ -309,67 +310,6 @@ async function checkConnection() {
     setFormStatus(err.message, 'bad')
   } finally {
     button.disabled = false
-  }
-}
-
-async function dhanConsent() {
-  const clientId = $('acctClientId').value.trim()
-  const apiKey = $('acctApiKey').value.trim()
-  const apiSecret = $('acctApiSecret').value.trim()
-  if (!/^\d+$/.test(clientId)) return setFormStatus('Enter your numeric Client ID first.', 'bad')
-  if (!apiKey || !apiSecret) return setFormStatus('Enter both your Dhan API Key and API Secret.', 'bad')
-  const button = $('dhanConsentBtn')
-  button.disabled = true
-  setFormStatus('Generating Dhan login link…', '')
-  try {
-    const out = await api('/api/auth/dhan/consent', {
-      method: 'POST',
-      body: JSON.stringify({ clientId, apiKey, apiSecret }),
-    })
-    window.open(out.loginUrl, '_blank', 'noopener')
-    setFormStatus('Dhan login opened in a new tab. After logging in, copy the tokenId from the redirect URL into the Token ID box, then click "Connect with API key".', 'warn')
-  } catch (err) {
-    setFormStatus(err.message, 'bad')
-  } finally {
-    button.disabled = false
-  }
-}
-
-async function dhanConnectApiKey() {
-  const label = $('acctLabel').value.trim()
-  const clientId = $('acctClientId').value.trim()
-  const apiKey = $('acctApiKey').value.trim()
-  const apiSecret = $('acctApiSecret').value.trim()
-  const tokenId = $('acctTokenId').value.trim()
-  if (!label) return setFormStatus('Enter a label first.', 'bad')
-  if (!/^\d+$/.test(clientId)) return setFormStatus('Client ID must be numeric.', 'bad')
-  if (!apiKey || !apiSecret || !tokenId) return setFormStatus('Enter API Key, API Secret and Token ID.', 'bad')
-  const button = $('dhanConnectBtn')
-  button.disabled = true
-  button.textContent = 'Connecting…'
-  setFormStatus('Exchanging Token ID for a Dhan access token…', '')
-  try {
-    const out = await api('/api/auth/dhan/connect', {
-      method: 'POST',
-      body: JSON.stringify({ label, clientId, apiKey, apiSecret, tokenId, env: state.lastEnv || undefined }),
-    })
-    if (!out.ok) {
-      state.lastEnv = null
-      throw new Error((out.errors || [out.error || 'Connection failed']).join(' · '))
-    }
-    state.lastEnv = out.env
-    $('acctApiSecret').value = ''
-    $('acctTokenId').value = ''
-    await reloadConfig()
-    state.selected.add(label)
-    const expiry = out.tokenExpiry ? new Date(out.tokenExpiry).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'unknown'
-    setFormStatus(`${out.env.toUpperCase()} · Connected with API key · saved "${label}" · token till ${expiry}`, 'good')
-  } catch (err) {
-    state.lastEnv = null
-    setFormStatus(err.message, 'bad')
-  } finally {
-    button.disabled = false
-    button.textContent = 'Connect with API key'
   }
 }
 
@@ -1802,9 +1742,6 @@ $('refreshQuotes').addEventListener('click', () => {
   loadQuotes({ manual: true })
 })
 $('acctToken').addEventListener('input', () => { state.lastEnv = null })
-$('acctApiKey').addEventListener('input', () => { state.lastEnv = null })
-$('dhanConsentBtn').addEventListener('click', dhanConsent)
-$('dhanConnectBtn').addEventListener('click', dhanConnectApiKey)
 $('manualSearch').addEventListener('input', onManualInput)
 $('expirySelect').addEventListener('change', refreshChain)
 $('indexType').addEventListener('change', refreshChain)

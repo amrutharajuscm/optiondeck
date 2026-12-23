@@ -467,9 +467,6 @@ details[open] > summary::before { content: '－ '; }
   padding: 6px 10px;
   font-size: 11px;
 }
-.oauth-details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
-.oauth-details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-.oauth-details[open] summary { margin-bottom: 10px; color: #7dd3fc; }
 
 /* ---- lot input ---- */
 .lot-input {
