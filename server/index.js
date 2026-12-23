@@ -1071,6 +1071,65 @@ app.get('/api/instruments/index-chain', async (req, res) => {
   }
 })
 
+// Chart candles (uses user's Dhan account token only; no third-party chart feed)
+app.post('/api/charts/candles', async (req, res) => {
+  const accounts = await getUserAccounts(req)
+  if (!accounts.length) return res.status(400).json({ error: 'Add a Dhan account first to load charts.' })
+
+  const body = req.body || {}
+  const securityId = String(body.securityId || '').trim()
+  const exchangeSegment = String(body.exchangeSegment || 'NSE_EQ').toUpperCase()
+  const instrument = String(body.instrument || 'EQUITY').toUpperCase()
+  const mode = String(body.mode || 'intraday').toLowerCase() === 'historical' ? 'historical' : 'intraday'
+  if (!/^\d+$/.test(securityId)) return res.status(400).json({ error: 'securityId is required' })
+
+  const now = new Date()
+  const istOffsetMs = 330 * 60 * 1000
+  const istNow = new Date(now.getTime() + istOffsetMs)
+  const toDate = istNow.toISOString().slice(0, 10)
+  const from = new Date(istNow.getTime() - (mode === 'historical' ? 120 : 5) * 24 * 60 * 60 * 1000)
+  const fromDate = from.toISOString().slice(0, 10)
+
+  const payload = mode === 'historical'
+    ? { securityId, exchangeSegment, instrument, expiryCode: 0, oi: false, fromDate, toDate }
+    : { securityId, exchangeSegment, instrument, interval: '5', oi: false, fromDate: toDate, toDate }
+
+  const ordered = [...accounts.filter(a => a.env === 'live'), ...accounts.filter(a => a.env !== 'live')]
+  const errors = []
+  for (const account of ordered) {
+    try {
+      const raw = mode === 'historical'
+        ? await dhan.getHistoricalCandles(account, payload)
+        : await dhan.getIntradayCandles(account, payload)
+      const candles = normalizeCandles(raw)
+      return res.json({ ok: true, mode, securityId, exchangeSegment, instrument, account: account.label, candles })
+    } catch (err) {
+      errors.push({ label: account.label, code: err.code || null, message: err.message })
+    }
+  }
+  return res.status(502).json({ error: errors[0]?.message || 'Could not load chart data', code: errors[0]?.code || null, errors })
+})
+
+function normalizeCandles(raw) {
+  if (!raw || typeof raw !== 'object') return []
+  if (Array.isArray(raw)) {
+    return raw.map(c => {
+      if (Array.isArray(c)) return { t: c[0], o: +c[1], h: +c[2], l: +c[3], c: +c[4], v: +(c[5]||0) }
+      return { t: c.timestamp || c.time || c.start_Time, o: +(c.open ?? c.o), h: +(c.high ?? c.h), l: +(c.low ?? c.l), c: +(c.close ?? c.c), v: +(c.volume ?? c.v ?? 0) }
+    }).filter(x => Number.isFinite(x.c))
+  }
+  const t = raw.timestamp || raw.time || raw.t || []
+  const o = raw.open || raw.o || []
+  const h = raw.high || raw.h || []
+  const l = raw.low || raw.l || []
+  const c = raw.close || raw.c || []
+  const v = raw.volume || raw.v || []
+  const n = Math.min(t.length, o.length, h.length, l.length, c.length)
+  const out = []
+  for (let i = 0; i < n; i++) out.push({ t: t[i], o: +o[i], h: +h[i], l: +l[i], c: +c[i], v: +(v[i] || 0) })
+  return out.filter(x => Number.isFinite(x.c))
+}
+
 // Page-level gate: the dashboard needs a session; the login page is shown otherwise.
 app.use((req, res, next) => {
   const page = req.path === '/' ? '/index.html' : req.path

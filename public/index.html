@@ -154,13 +154,19 @@
           <div class="panel-head">
             <span id="chartTitle" class="muted small"></span>
             <div class="row-actions">
-              <a id="chartExternal" class="ghost small-btn" href="#" target="_blank" rel="noopener">Open in TradingView</a>
-              <button id="closeChartBtn" class="ghost small-btn" type="button">Close chart</button>
+              <select id="chartMode" class="small-select">
+                <option value="intraday">Intraday (5m)</option>
+                <option value="historical">Daily</option>
+              </select>
+              <button id="chartRefreshBtn" class="ghost small-btn" type="button">Refresh</button>
+              <button id="closeChartBtn" class="ghost small-btn" type="button">Close</button>
             </div>
           </div>
           <div class="chart-frame-wrap">
-            <iframe id="chartFrame" title="Stock chart" loading="lazy"></iframe>
+            <canvas id="chartCanvas"></canvas>
+            <div id="chartEmpty" class="chart-empty muted small">Select a stock to load chart.</div>
           </div>
+          <p id="chartStatus" class="hint"></p>
         </div>
 
         <details>

@@ -178,3 +178,12 @@ export const setIp = (account, ip) => dhanFetch(account, 'POST', '/ip/setIP', { 
 export const placeSuperOrder = (account, payload) => dhanFetch(account, 'POST', '/super/orders', payload)
 export const getSuperOrders = account => dhanFetch(account, 'GET', '/super/orders')
 export const modifySuperOrder = (account, orderId, payload) => dhanFetch(account, 'PUT', `/super/orders/${encodeURIComponent(orderId)}`, payload)
+
+export async function getHistoricalCandles(account, payload) {
+  return dhanFetch(account, 'POST', '/charts/historical', payload)
+}
+
+export async function getIntradayCandles(account, payload) {
+  return dhanFetch(account, 'POST', '/charts/intraday', payload)
+}
+

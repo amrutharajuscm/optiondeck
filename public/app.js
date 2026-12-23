@@ -499,6 +499,11 @@ function bindStockUi() {
   if (search) search.addEventListener('input', renderStockList)
   const close = $('closeChartBtn')
   if (close) close.addEventListener('click', hideStockChart)
+  const mode = $('chartMode')
+  if (mode) mode.addEventListener('change', () => { if (state.chart) loadChart() })
+  const refresh = $('chartRefreshBtn')
+  if (refresh) refresh.addEventListener('click', () => { if (state.chart) loadChart() })
+  window.addEventListener('resize', () => { if (state.chart && !$('chartWrap').hidden) drawCandles(state._lastCandles || []) })
 }
 
 function renderExpiries() {
@@ -700,40 +705,174 @@ function renderStockList() {
 async function selectStock(meta, chartOnly) {
   const symbol = meta.symbol
   const name = meta.name || symbol
-  const tv = meta.tv || `NSE:${symbol}`
-  $('selectedInstrument').textContent = `Selected: ${symbol} · ${name} (resolving security ID...)`
-  showStockChart(tv, `${symbol} · ${name}`)
-  if (chartOnly) return
+  $('selectedInstrument').textContent = `Selected: ${symbol} · ${name} (resolving on Dhan...)`
   try {
     const out = await api(`/api/instruments/search?q=${encodeURIComponent(symbol)}&exchange=NSE&limit=20`)
     const match = (out.results || []).find(r => r.symbol === symbol && r.segment === 'E' && r.exchange === 'NSE') || (out.results || []).find(r => r.segment === 'E')
     if (!match) throw new Error(`Could not resolve ${symbol} on Dhan. Try manual search.`)
-    $('securityId').value = match.securityId
-    $('exchangeSegment').value = match.exchangeSegment || 'NSE_EQ'
-    $('productType').value = 'CNC'
-    state.currentLotSize = 1
-    $('lots').value = 1
-    updateLotHint(1)
-    $('selectedInstrument').textContent = `Selected: ${match.symbol} · ${match.name || name} (${match.exchangeSegment}) · Security ${match.securityId}`
+
+    if (!chartOnly) {
+      $('securityId').value = match.securityId
+      $('exchangeSegment').value = match.exchangeSegment || 'NSE_EQ'
+      $('productType').value = 'CNC'
+      state.currentLotSize = 1
+      $('lots').value = 1
+      updateLotHint(1)
+      $('selectedInstrument').textContent = `Selected: ${match.symbol} · ${match.name || name} (${match.exchangeSegment}) · Security ${match.securityId}`
+    } else {
+      $('selectedInstrument').textContent = `Chart: ${match.symbol} · ${match.name || name} (Security ${match.securityId})`
+    }
+
+    await showStockChart({
+      securityId: String(match.securityId),
+      exchangeSegment: match.exchangeSegment || 'NSE_EQ',
+      instrument: 'EQUITY',
+      symbol: match.symbol,
+      name: match.name || name,
+    })
   } catch (err) {
-    $('selectedInstrument').textContent = `Chart opened for ${symbol}, but order select failed: ${err.message}`
+    $('selectedInstrument').textContent = `${chartOnly ? 'Chart' : 'Selection'} failed for ${symbol}: ${err.message}`
+    showChartError(err.message)
   }
 }
 
-function showStockChart(tvSymbol, title) {
+function showChartError(message) {
   const wrap = $('chartWrap')
-  const frame = $('chartFrame')
-  if (!wrap || !frame) return
-  const url = `https://s.tradingview.com/widgetembed/?frameElementId=chartFrame&symbol=${encodeURIComponent(tvSymbol)}&interval=D&hidesidetoolbar=0&symboledit=1&saveimage=0&toolbarbg=0b1220&studies=[]&theme=dark&style=1&timezone=Asia%2FKolkata&withdateranges=1&hidevolume=0&allow_symbol_change=1&watchlist=${encodeURIComponent(tvSymbol)}`
-  frame.src = url
-  $('chartTitle').textContent = title || tvSymbol
-  const ext = $('chartExternal')
-  if (ext) ext.href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(tvSymbol)}`
-  wrap.hidden = false
+  if (wrap) wrap.hidden = false
+  const status = $('chartStatus')
+  if (status) { status.textContent = message; status.className = 'hint bad'; }
+  const empty = $('chartEmpty')
+  if (empty) { empty.hidden = false; empty.textContent = message; }
+  drawCandles([])
 }
+
+async function showStockChart(target) {
+  state.chart = target
+  const wrap = $('chartWrap')
+  if (wrap) wrap.hidden = false
+  $('chartTitle').textContent = `${target.symbol} · ${target.name || ''} (Dhan data)`
+  $('chartStatus').textContent = 'Loading chart from Dhan...'
+  $('chartStatus').className = 'hint'
+  $('chartEmpty').hidden = true
+  await loadChart()
+}
+
+async function loadChart() {
+  const target = state.chart
+  if (!target) return
+  const mode = $('chartMode')?.value || 'intraday'
+  $('chartStatus').textContent = `Loading ${mode} candles from Dhan...`
+  $('chartStatus').className = 'hint'
+  try {
+    const out = await api('/api/charts/candles', {
+      method: 'POST',
+      body: JSON.stringify({
+        securityId: target.securityId,
+        exchangeSegment: target.exchangeSegment,
+        instrument: target.instrument || 'EQUITY',
+        mode,
+      }),
+    })
+    const candles = out.candles || []
+    if (!candles.length) {
+      showChartError('No candle data returned from Dhan for this instrument/timeframe.')
+      return
+    }
+    state._lastCandles = candles
+    drawCandles(candles)
+    const last = candles[candles.length - 1]
+    $('chartStatus').textContent = `Showing ${candles.length} ${mode === 'historical' ? 'daily' : '5-min'} candles from Dhan (${out.account || 'account'}). LTP/close: ${Number(last.c).toFixed(2)}`
+    $('chartStatus').className = 'hint ok'
+    $('chartEmpty').hidden = true
+  } catch (err) {
+    showChartError(err.message || 'Failed to load chart')
+  }
+}
+
+function drawCandles(candles) {
+  const canvas = $('chartCanvas')
+  const empty = $('chartEmpty')
+  if (!canvas) return
+  const parent = canvas.parentElement
+  const w = Math.max(320, parent.clientWidth - 2)
+  const h = Math.max(280, parent.clientHeight - 2)
+  const dpr = window.devicePixelRatio || 1
+  canvas.width = Math.floor(w * dpr)
+  canvas.height = Math.floor(h * dpr)
+  canvas.style.width = w + 'px'
+  canvas.style.height = h + 'px'
+  const ctx = canvas.getContext('2d')
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, w, h)
+  ctx.fillStyle = '#0b1220'
+  ctx.fillRect(0, 0, w, h)
+
+  if (!candles.length) {
+    if (empty) empty.hidden = false
+    return
+  }
+  if (empty) empty.hidden = true
+
+  const pad = { left: 10, right: 58, top: 14, bottom: 24 }
+  const plotW = w - pad.left - pad.right
+  const plotH = h - pad.top - pad.bottom
+  const highs = candles.map(c => c.h)
+  const lows = candles.map(c => c.l)
+  let min = Math.min(...lows)
+  let max = Math.max(...highs)
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min === max) { min -= 1; max += 1; }
+  const range = (max - min) || 1
+  min -= range * 0.05
+  max += range * 0.05
+  const yFor = (price) => pad.top + (max - price) * (plotH / (max - min || 1))
+  const n = candles.length
+  const step = plotW / Math.max(n, 1)
+  const bodyW = Math.max(2, Math.min(12, step * 0.6))
+
+  // grid
+  ctx.strokeStyle = '#1f2a44'
+  ctx.lineWidth = 1
+  ctx.fillStyle = '#9fb0d0'
+  ctx.font = '11px sans-serif'
+  for (let i = 0; i <= 4; i++) {
+    const price = min + (range * 1.1) * (i / 4)
+    const y = yFor(price)
+    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke()
+    ctx.fillText(price.toFixed(2), w - pad.right + 4, y + 4)
+  }
+
+  candles.forEach((c, i) => {
+    const x = pad.left + i * step + step / 2
+    const up = c.c >= c.o
+    const color = up ? '#2dd4bf' : '#fb7185'
+    ctx.strokeStyle = color
+    ctx.fillStyle = color
+    // wick
+    ctx.beginPath()
+    ctx.moveTo(x, yFor(c.h))
+    ctx.lineTo(x, yFor(c.l))
+    ctx.stroke()
+    // body
+    const yOpen = yFor(c.o)
+    const yClose = yFor(c.c)
+    const top = Math.min(yOpen, yClose)
+    const bh = Math.max(1, Math.abs(yClose - yOpen))
+    ctx.fillRect(x - bodyW / 2, top, bodyW, bh)
+  })
+
+  // x labels (few)
+  ctx.fillStyle = '#9fb0d0'
+  const labelEvery = Math.max(1, Math.floor(n / 5))
+  for (let i = 0; i < n; i += labelEvery) {
+    const x = pad.left + i * step + step / 2
+    const d = new Date(candles[i].t * (String(candles[i].t).length > 10 ? 1 : 1000))
+    const label = isNaN(d.getTime()) ? '' : (String(candles[i].t).length > 10 ? d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'2-digit',month:'short'}))
+    ctx.fillText(label, Math.max(pad.left, x - 18), h - 6)
+  }
+}
+
 function hideStockChart() {
-  const wrap = $('chartWrap'); const frame = $('chartFrame')
-  if (frame) frame.src = 'about:blank'
+  const wrap = $('chartWrap')
   if (wrap) wrap.hidden = true
 }
 
