@@ -187,3 +187,42 @@ export async function getIntradayCandles(account, payload) {
   return dhanFetch(account, 'POST', '/charts/intraday', payload)
 }
 
+// Dhan OAuth flow: API Key (app_id) + API Secret (app_secret) -> access token.
+const AUTH_BASE = 'https://auth.dhan.co'
+
+async function authFetch(method, endpoint, { clientId, apiKey, apiSecret }) {
+  const safe = v => String(v ?? '').replace(/[^\x00-\x7F]/g, '')
+  let res
+  try {
+    res = await fetch(`${AUTH_BASE}${endpoint}`, {
+      method,
+      headers: {
+        'Accept': 'application/json',
+        'app_id': safe(apiKey),
+        'app_secret': safe(apiSecret),
+      },
+      signal: AbortSignal.timeout(20000),
+    })
+  } catch (err) {
+    throw new DhanError(`Network error: ${err?.message || err}`)
+  }
+  const text = await res.text()
+  let json = null
+  try { json = text ? JSON.parse(text) : null } catch { json = null }
+  if (!res.ok || json?.status === 'failed') {
+    throw new DhanError(
+      String(json?.errorMessage || json?.error || json?.message || text.slice(0, 300) || `HTTP ${res.status}`).trim(),
+      { status: res.status },
+    )
+  }
+  return json
+}
+
+export function generateDhanConsent({ clientId, apiKey, apiSecret }) {
+  return authFetch('POST', `/app/generate-consent?client_id=${encodeURIComponent(clientId)}`, { clientId, apiKey, apiSecret })
+}
+
+export function consumeDhanConsent({ tokenId, apiKey, apiSecret }) {
+  return authFetch('GET', `/app/consumeApp-consent?tokenId=${encodeURIComponent(tokenId)}`, { apiKey, apiSecret })
+}
+
