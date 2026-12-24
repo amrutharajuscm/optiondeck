@@ -854,26 +854,41 @@ app.post('/api/orders/status', async (req, res) => {
 
   const accounts = await getUserAccounts(req)
   const known = accountMap(accounts)
+  const orderBookCache = new Map()
+
+  const shape = (row, order) => ({
+    label: row.label,
+    orderId: row.orderId,
+    batchId: row.batchId || null,
+    ok: true,
+    status: order?.orderStatus ?? order?.order_status ?? null,
+    filledQty: order?.filledQty ?? order?.filled_quantity ?? null,
+    remainingQty: order?.remainingQuantity ?? order?.remaining_quantity ?? null,
+    avgPrice: order?.averageTradedPrice ?? order?.average_traded_price ?? null,
+  })
+
   const results = await Promise.all(
     rows.map(async row => {
       const account = known.get(String(row.label))
       if (!account || !row.orderId) {
-        return { label: row.label, orderId: row.orderId, ok: false, error: 'unknown account or orderId' }
+        return { label: row.label, orderId: row.orderId, batchId: row.batchId || null, ok: false, error: 'unknown account or orderId' }
       }
+      const id = String(row.orderId)
       try {
-        const order = await dhan.getOrder(account, String(row.orderId))
-        return {
-          label: row.label,
-          orderId: row.orderId,
-          batchId: row.batchId || null,
-          ok: true,
-          status: order?.orderStatus ?? null,
-          filledQty: order?.filledQty ?? order?.filled_quantity ?? null,
-          remainingQty: order?.remainingQuantity ?? null,
-          avgPrice: order?.averageTradedPrice ?? order?.average_traded_price ?? null,
-        }
+        return shape(row, await dhan.getOrder(account, id))
       } catch (err) {
-        return { label: row.label, orderId: row.orderId, batchId: row.batchId || null, ok: false, error: err.message }
+        // Fallback: Dhan's GET /orders/{id} can fail for some order states;
+        // the day's order book (GET /orders) still carries the current status.
+        try {
+          if (!orderBookCache.has(row.label)) orderBookCache.set(row.label, dhan.getOrders(account))
+          const list = await orderBookCache.get(row.label)
+          const orders = Array.isArray(list) ? list : (list?.data || [])
+          const match = orders.find(o => String(o?.orderId ?? o?.order_id) === id)
+          if (match) return shape(row, match)
+          return { label: row.label, orderId: row.orderId, batchId: row.batchId || null, ok: false, error: `Order ${id} not found in Dhan order book (${err.message})` }
+        } catch (fallbackErr) {
+          return { label: row.label, orderId: row.orderId, batchId: row.batchId || null, ok: false, error: `${err.message} · ${fallbackErr.message}` }
+        }
       }
     })
   )

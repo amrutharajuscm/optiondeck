@@ -1535,7 +1535,7 @@ function statusCell(result) {
 
 function renderBatch(batch) {
   $('resultsPanel').hidden = false
-  $('resultsTitle').textContent = batch.dryRun ? `Dry run · ${batch.id}` : `Batch ${batch.id}`
+  $('resultsTitle').textContent = batch.dryRun ? `Order Book · Dry run · ${batch.id}` : `Order Book · ${batch.id}`
 
   const ok = batch.results.filter(r => r.ok === true).length
   const failed = batch.results.filter(r => r.ok === false).length
@@ -1612,18 +1612,23 @@ async function refreshStatus(batch = state.batch, quiet = false) {
   button.disabled = true
   try {
     const out = await api('/api/orders/status', { method: 'POST', body: JSON.stringify({ orders }) })
+    const problems = []
     out.results.forEach(update => {
       const row = batch.results.find(
         r => r.label === update.label && String(r.orderId) === String(update.orderId)
       )
-      if (!row || !update.ok) return
+      if (!row || !update.ok) {
+        if (!update.ok && update.error) problems.push(`${update.orderId}: ${update.error}`)
+        return
+      }
       row.orderStatus = update.status || row.orderStatus
       row.filledQty = update.filledQty
       row.avgPrice = update.avgPrice
       row.statusCheckedAt = new Date().toISOString()
     })
     if (state.batch?.id === batch.id) renderBatch(batch)
-    refreshLog()
+    refreshLog({ sync: false })
+    if (!quiet && problems.length) showMessage(problems.join('\n'), 'Status check failed')
   } catch (err) {
     if (!quiet) showMessage(err.message)
   } finally {
@@ -1729,41 +1734,80 @@ function startPositionsAutoRefresh() {
   }, 5000)
 }
 
-async function refreshLog() {
+function renderLogRows(batches) {
+  if (batches.length === 0) {
+    $('log').innerHTML = '<p class="muted small">No batches yet.</p>'
+    return
+  }
+
+  $('log').innerHTML = batches.map(batch => {
+    const results = batch.results || []
+    const ok = results.filter(r => r.ok === true).length
+    const failed = results.filter(r => r.ok === false).length
+    const cancelled = results.filter(r => /CANCEL/i.test(String(r.orderStatus || ''))).length
+    const statuses = [...new Set(results.map(r => r.orderStatus).filter(Boolean))].join(', ')
+    const badgeText = cancelled ? `${cancelled} cancelled${failed ? ` · ${failed} failed` : ''}` : `${ok} ok${failed ? ` · ${failed} failed` : ''}`
+    const order = batch.order || {}
+    return `<button type="button" class="log-row" data-batch="${esc(batch.id)}">
+      <span class="mono">${esc(new Date(batch.createdAt).toLocaleString())}</span>
+      <span class="badge ${esc(batch.mode)}">${esc(String(batch.mode).toUpperCase())}</span>
+      <span>${esc(order.transactionType || '')} ${esc(order.quantity ?? '')} × ${esc(order.securityId || '')}</span>
+      <span class="muted">${esc(order.exchangeSegment || '')} · ${esc(order.productType || '')}${statuses ? ` · ${esc(statuses)}` : ''}</span>
+      <span class="pill ${failed || cancelled ? 'bad' : 'good'}">${esc(badgeText)}</span>
+    </button>`
+  }).join('')
+
+  document.querySelectorAll('[data-batch]').forEach(el => {
+    el.addEventListener('click', () => {
+      const batch = batches.find(b => b.id === el.dataset.batch)
+      if (batch) {
+        state.batch = batch
+        renderBatch(batch)
+        refreshStatus(batch)
+      }
+    })
+  })
+}
+
+async function refreshLog({ sync = true } = {}) {
   try {
     const out = await api('/api/orders/log?limit=20')
     const batches = out.batches || []
-    if (batches.length === 0) {
-      $('log').innerHTML = '<p class="muted small">No batches yet.</p>'
-      return
-    }
+    renderLogRows(batches)
+    if (!sync) return
 
-    $('log').innerHTML = batches.map(batch => {
-      const ok = batch.results.filter(r => r.ok === true).length
-      const failed = batch.results.filter(r => r.ok === false).length
-      const cancelled = batch.results.filter(r => /CANCEL/i.test(String(r.orderStatus || ''))).length
-      const statuses = [...new Set((batch.results || []).map(r => r.orderStatus).filter(Boolean))].join(', ')
-      const badgeText = cancelled ? `${cancelled} cancelled${failed ? ` · ${failed} failed` : ''}` : `${ok} ok${failed ? ` · ${failed} failed` : ''}`
-      const order = batch.order || {}
-      return `<button type="button" class="log-row" data-batch="${esc(batch.id)}">
-        <span class="mono">${esc(new Date(batch.createdAt).toLocaleString())}</span>
-        <span class="badge ${esc(batch.mode)}">${esc(String(batch.mode).toUpperCase())}</span>
-        <span>${esc(order.transactionType || '')} ${esc(order.quantity ?? '')} × ${esc(order.securityId || '')}</span>
-        <span class="muted">${esc(order.exchangeSegment || '')} · ${esc(order.productType || '')}${statuses ? ` · ${esc(statuses)}` : ''}</span>
-        <span class="pill ${failed || cancelled ? 'bad' : 'good'}">${esc(badgeText)}</span>
-      </button>`
-    }).join('')
-
-    document.querySelectorAll('[data-batch]').forEach(el => {
-      el.addEventListener('click', () => {
-        const batch = batches.find(b => b.id === el.dataset.batch)
-        if (batch) {
-          state.batch = batch
-          renderBatch(batch)
-          refreshStatus(batch)
+    // Keep the Order Book accurate even if orders were cancelled in Dhan app/web.
+    const orders = []
+    for (const batch of batches) {
+      for (const r of batch.results || []) {
+        if (r.orderId && orders.length < 25) {
+          orders.push({ label: r.label, orderId: r.orderId, batchId: batch.id })
         }
-      })
+      }
+    }
+    if (orders.length === 0) return
+    const statusOut = await api('/api/orders/status', {
+      method: 'POST',
+      body: JSON.stringify({ orders }),
     })
+    for (const update of statusOut.results || []) {
+      if (!update.ok) continue
+      const batch = batches.find(b => b.id === update.batchId)
+      const row = batch?.results?.find(r => r.label === update.label && String(r.orderId) === String(update.orderId))
+      if (!row) continue
+      row.orderStatus = update.status || row.orderStatus
+      row.filledQty = update.filledQty
+      row.avgPrice = update.avgPrice
+      row.statusCheckedAt = new Date().toISOString()
+    }
+    renderLogRows(batches)
+    if (state.batch) {
+      const live = batches.find(b => b.id === state.batch.id)
+      if (live) {
+        state.batch = live
+        renderBatch(live)
+      }
+    }
   } catch (err) {
     $('log').innerHTML = `<p class="muted small">Cannot load log: ${esc(err.message)}</p>`
   }
