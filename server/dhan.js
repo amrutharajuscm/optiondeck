@@ -1,5 +1,25 @@
+import { ProxyAgent, fetch as undiciFetch } from 'undici'
+
 const LIVE_BASE = 'https://api.dhan.co/v2'
 const SANDBOX_BASE = 'https://sandbox.dhan.co/v2'
+
+// Optional fixed-IPv4 HTTP(S) proxy for outbound calls to Dhan. Useful on
+// serverless hosts like Vercel whose egress IP rotates and gets blocked by
+// Dhan's IP whitelist. Set PROXY_URL (or DHAN_PROXY_URL), e.g.
+// http://user:pass@1.2.3.4:8080
+const PROXY_URL = String(process.env.PROXY_URL || process.env.DHAN_PROXY_URL || '').trim()
+const proxyAgent = PROXY_URL ? new ProxyAgent(PROXY_URL) : null
+
+export function proxyInfo() {
+  if (!proxyAgent) return { enabled: false }
+  let host = null
+  try { host = new URL(PROXY_URL).host } catch { /* ignore */ }
+  return { enabled: true, host }
+}
+
+export function outboundFetch(url, options = {}) {
+  return undiciFetch(url, proxyAgent ? { ...options, dispatcher: proxyAgent } : options)
+}
 
 export function getMode() {
   return String(process.env.DHAN_ENV || 'sandbox').toLowerCase() === 'live' ? 'live' : 'sandbox'
@@ -52,7 +72,7 @@ async function dhanFetch(account, method, endpoint, body, extraHeaders = {}) {
     })) {
       safeHeaders[key] = String(value ?? '').replace(/[^\x00-\x7F]/g, '')
     }
-    res = await fetch(`${baseUrlFor(account)}${endpoint}`, {
+    res = await outboundFetch(`${baseUrlFor(account)}${endpoint}`, {
       method,
       headers: safeHeaders,
       body: body === undefined ? undefined : JSON.stringify(body),

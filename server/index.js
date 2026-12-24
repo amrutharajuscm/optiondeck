@@ -445,17 +445,17 @@ app.post('/api/admin/users/:id/status', async (req, res) => {
 
 app.get('/api/health', async (req, res) => {
   const accounts = await getUserAccounts(req)
-  res.json({ ok: true, mode: dhan.getMode(), accounts: accounts.length })
+  res.json({ ok: true, mode: dhan.getMode(), accounts: accounts.length, proxy: dhan.proxyInfo() })
 })
 
-// Diagnostic: shows the outbound IP used by this serverless instance (Vercel uses a rotating pool).
+// Diagnostic: shows the outbound IP used to reach Dhan (proxy IP if PROXY_URL is set).
 app.get('/api/egress-ip', async (_req, res) => {
   try {
-    const r = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) })
+    const r = await dhan.outboundFetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) })
     const json = await r.json()
-    res.json({ ok: true, ip: json.ip || null })
+    res.json({ ok: true, ip: json.ip || null, proxy: dhan.proxyInfo() })
   } catch (err) {
-    res.status(502).json({ error: err.message })
+    res.status(502).json({ error: err.message, proxy: dhan.proxyInfo() })
   }
 })
 
@@ -466,6 +466,7 @@ app.get('/api/config', async (req, res) => {
     baseUrl: dhan.baseUrl(),
     livePlacementAllowed: dhan.livePlacementAllowed(),
     dryRun: dhan.dryRun(),
+    proxy: dhan.proxyInfo(),
     maxQuantity: MAX_QUANTITY,
     staggerMs: STAGGER_MS,
     accounts: publicAccounts(accounts),
