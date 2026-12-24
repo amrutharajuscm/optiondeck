@@ -25,6 +25,23 @@ const PRODUCTS = ['CNC', 'INTRADAY', 'MARGIN', 'MTF']
 const ORDER_TYPES = ['LIMIT', 'MARKET']
 const VALIDITIES = ['DAY', 'IOC']
 
+// Dhan rejects orders when the product type doesn't match the segment with
+// DH-906 "Trades are not allowed for this Product / Scrip". Derivatives only
+// allow INTRADAY or MARGIN; CNC and MTF are equity-only.
+const EQUITY_PRODUCTS = ['CNC', 'INTRADAY', 'MARGIN', 'MTF']
+const DERIVATIVE_PRODUCTS = ['INTRADAY', 'MARGIN']
+const PRODUCTS_BY_SEGMENT = {
+  NSE_EQ: EQUITY_PRODUCTS,
+  BSE_EQ: EQUITY_PRODUCTS,
+  NSE_FNO: DERIVATIVE_PRODUCTS,
+  BSE_FNO: DERIVATIVE_PRODUCTS,
+  MCX_COMM: DERIVATIVE_PRODUCTS,
+}
+
+function allowedProductsFor(segment) {
+  return PRODUCTS_BY_SEGMENT[segment] || PRODUCTS
+}
+
 // Access tokens must be pure ASCII — HTTP headers reject non-latin-1 bytes
 // (e.g. ₹ = 8377) with a cryptic "ByteString" error. Catch it early.
 function validateAccessToken(token) {
@@ -59,6 +76,9 @@ function validate(body, accountsList = []) {
 
   const productType = String(body.productType || 'CNC').toUpperCase()
   if (!PRODUCTS.includes(productType)) errors.push('unsupported productType')
+  else if (!allowedProductsFor(exchangeSegment).includes(productType)) {
+    errors.push(`productType ${productType} is not allowed for ${exchangeSegment}; use ${allowedProductsFor(exchangeSegment).join(' or ')}`)
+  }
 
   const orderType = String(body.orderType || 'MARKET').toUpperCase()
   if (!ORDER_TYPES.includes(orderType)) errors.push('orderType must be LIMIT or MARKET')
@@ -121,6 +141,9 @@ function validateSuperOrder(body, accountsList = []) {
 
   const productType = String(body.productType || 'INTRADAY').toUpperCase()
   if (!PRODUCTS.includes(productType)) errors.push('unsupported productType')
+  else if (!allowedProductsFor(exchangeSegment).includes(productType)) {
+    errors.push(`productType ${productType} is not allowed for ${exchangeSegment}; use ${allowedProductsFor(exchangeSegment).join(' or ')}`)
+  }
 
   const orderType = String(body.orderType || 'LIMIT').toUpperCase()
   if (!ORDER_TYPES.includes(orderType)) errors.push('orderType must be LIMIT or MARKET')
@@ -217,7 +240,7 @@ async function placeSuperOne({ label, payload }, accountsList) {
     return {
       label,
       ok: false,
-      error: err.message,
+      error: explainOrderError(err, payload),
       errorCode: err.code ?? null,
       latencyMs: Math.round(performance.now() - started),
       payload,
@@ -673,6 +696,13 @@ app.post('/api/orders/preview', async (req, res) => {
   })
 })
 
+function explainOrderError(err, payload) {
+  const message = err.message || 'Order failed'
+  if (err.code !== 'DH-906') return message
+  const allowed = allowedProductsFor(payload.exchangeSegment).join('/')
+  return `${message} (sent ${payload.exchangeSegment} · ${payload.productType} · security ${payload.securityId} · qty ${payload.quantity}; ${payload.exchangeSegment} allows ${allowed}, and derivatives need exact lot size)`
+}
+
 async function placeOne({ label, payload }, accountsList) {
   const started = performance.now()
   try {
@@ -689,7 +719,7 @@ async function placeOne({ label, payload }, accountsList) {
     return {
       label,
       ok: false,
-      error: err.message,
+      error: explainOrderError(err, payload),
       errorCode: err.code ?? null,
       latencyMs: Math.round(performance.now() - started),
       payload,

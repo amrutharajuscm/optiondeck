@@ -8,6 +8,28 @@ const state = {
 let manualTimer = null
 
 const ALLOWED_SEGMENTS = ['NSE_EQ', 'NSE_FNO', 'BSE_EQ', 'BSE_FNO', 'MCX_COMM']
+const EQUITY_SEGMENTS = new Set(['NSE_EQ', 'BSE_EQ'])
+const PRODUCTS_BY_SEGMENT = {
+  NSE_EQ: ['CNC', 'INTRADAY', 'MARGIN', 'MTF'],
+  BSE_EQ: ['CNC', 'INTRADAY', 'MARGIN', 'MTF'],
+  NSE_FNO: ['INTRADAY', 'MARGIN'],
+  BSE_FNO: ['INTRADAY', 'MARGIN'],
+  MCX_COMM: ['INTRADAY', 'MARGIN'],
+}
+
+function allowedProducts(segment) {
+  return PRODUCTS_BY_SEGMENT[segment] || ['CNC', 'INTRADAY', 'MARGIN', 'MTF']
+}
+
+// Picking an option leg after browsing a stock (CNC) would otherwise send
+// CNC to a derivative segment, which Dhan rejects with DH-906.
+function syncProductForSegment(segment) {
+  const select = $('productType')
+  const allowed = allowedProducts(segment)
+  if (!select || allowed.includes(select.value)) return false
+  select.value = EQUITY_SEGMENTS.has(segment) ? 'CNC' : 'INTRADAY'
+  return true
+}
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -1018,6 +1040,7 @@ function applyPick(pick, side) {
   if (pick.segment && ALLOWED_SEGMENTS.includes(pick.segment)) {
     $('exchangeSegment').value = pick.segment
   }
+  const productSwitched = syncProductForSegment($('exchangeSegment').value)
 
   const quote = state.quotes?.[pick.securityId]
   if (quote && $('orderType').value === 'LIMIT') {
@@ -1036,6 +1059,7 @@ function applyPick(pick, side) {
   }
 
   const bits = [`Selected: ${side || ''} ${pick.label}`.replace(/\s+/g, ' '), `security ID ${pick.securityId}`]
+  if (productSwitched) bits.push(`product switched to ${$('productType').value} (${$('exchangeSegment').value} allows ${allowedProducts($('exchangeSegment').value).join('/')})`)
   if (pick.lotSize) bits.push(`1 lot = ${pick.lotSize} units`)
   if (quote) bits.push(`LTP ${quote.ltp.toFixed(2)}`)
   $('selectedInstrument').textContent = bits.join(' · ')
@@ -1382,6 +1406,13 @@ function validateLocally(order) {
   if (!/^\d+$/.test(order.securityId)) problems.push('select or enter a numeric security ID')
   if (!Number.isInteger(order.quantity) || order.quantity < 1) problems.push('quantity must be a positive whole number')
   if (order.orderType === 'LIMIT' && !(order.price > 0)) problems.push('limit price must be greater than 0')
+  const products = allowedProducts(order.exchangeSegment)
+  if (!products.includes(order.productType)) {
+    problems.push(`${order.productType} is not allowed for ${order.exchangeSegment}; use ${products.join(' or ')}`)
+  }
+  if (!EQUITY_SEGMENTS.has(order.exchangeSegment) && state.currentLotSize > 1 && order.quantity % state.currentLotSize !== 0) {
+    problems.push(`quantity must be a multiple of the lot size (${state.currentLotSize})`)
+  }
   return problems
 }
 
@@ -1689,7 +1720,9 @@ async function runManualSearch(query) {
         if (ALLOWED_SEGMENTS.includes(item.exchangeSegment)) {
           $('exchangeSegment').value = item.exchangeSegment
         }
-        $('selectedInstrument').textContent = `Selected: ${item.symbol} · security ID ${item.securityId} · ${item.exchangeSegment}`
+        const productSwitched = syncProductForSegment($('exchangeSegment').value)
+        $('selectedInstrument').textContent = `Selected: ${item.symbol} · security ID ${item.securityId} · ${item.exchangeSegment}` +
+          (productSwitched ? ` · product switched to ${$('productType').value}` : '')
         $('manualSearch').value = `${item.symbol} — ${item.name}`
         hideManualResults()
       })
@@ -1700,6 +1733,7 @@ async function runManualSearch(query) {
   }
 }
 
+$('exchangeSegment').addEventListener('change', () => syncProductForSegment($('exchangeSegment').value))
 $('orderType').addEventListener('change', syncPriceField)
 $('preview').addEventListener('click', previewOrders)
 $('place').addEventListener('click', placeOrders)
