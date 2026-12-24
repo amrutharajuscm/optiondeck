@@ -184,7 +184,25 @@
             <div id="chartEmpty" class="chart-empty muted small">Select a stock or click Chart SENSEX / NIFTY / CRUDE to load chart.</div>
           </div>
           <p id="chartStatus" class="hint"></p>
-          <p class="muted small chart-legend">Green = BUY · Red = SELL/stop-loss — dashed lines are orders; drag up/down to modify (confirmation required).</p>
+          <p class="muted small chart-legend">Green = BUY · Red = SELL/stop-loss — dashed lines are orders; drag up/down to change price, click a line to edit price + qty.</p>
+          <div id="chartEditWrap" class="chart-edit-wrap" hidden>
+            <div class="chart-edit-card">
+              <span class="chart-edit-title">Modify order #<span id="chartEditOrderId"></span></span>
+              <div class="chart-edit-row">
+                <label>Price / Trigger</label>
+                <input id="chartEditPrice" type="number" step="0.05" min="0" />
+              </div>
+              <div class="chart-edit-row">
+                <label>Quantity</label>
+                <input id="chartEditQty" type="number" min="1" step="1" />
+              </div>
+              <div class="chart-edit-actions">
+                <button id="chartEditCancel" type="button" class="ghost small-btn">Cancel</button>
+                <button id="chartEditSave" type="button" class="small-btn">Modify order</button>
+              </div>
+              <p id="chartEditError" class="hint bad" hidden></p>
+            </div>
+          </div>
         </div>
 
         <details>

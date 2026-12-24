@@ -301,6 +301,13 @@ details[open] > summary::before { content: '－ '; }
 .index-chart-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 .index-chart-btn { font-size: 12px; padding: 6px 10px; }
 .chart-trade-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.chart-edit-wrap { position: absolute; left: 50%; top: 120px; transform: translateX(-50%); z-index: 40; pointer-events: auto; }
+.chart-edit-card { background: #0b1220; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 260px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+.chart-edit-title { display:block; font-weight:700; color: var(--text); margin-bottom: 8px; font-size: 13px; }
+.chart-edit-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.chart-edit-row label { font-size: 12px; color: var(--muted); min-width: 90px; }
+.chart-edit-row input { flex: 1; background: #0f1a2e; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
+.chart-edit-actions { display: flex; gap: 8px; margin-top: 4px; }
 .chart-trade-bar .chart-qty { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .chart-trade-bar .chart-qty input { width: 76px; background: #0b1528; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
 .chart-buy-btn { background: rgba(45,212,191,0.18); color: #5eead4; border: 1px solid rgba(45,212,191,0.4); }

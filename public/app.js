@@ -4,7 +4,7 @@ const state = {
   quotes: {}, quoteIds: [], quoteSegment: null, quoteError: null, quoteAt: null, quoteAccount: null, quoteTimer: null, quotePlanMissing: false,
   spot: {},
   currentLotSize: 1,
-  chartGeom: null, chartArm: null, chartHoverY: null, chartOrders: [], chartDrag: null,
+  chartGeom: null, chartArm: null, chartHoverY: null, chartOrders: [], chartDrag: null, chartEdit: null,
 }
 let manualTimer = null
 
@@ -1143,12 +1143,13 @@ function bindChartEvents() {
   const canvas = $('chartCanvas')
   if (!canvas) return
   let drag = null
+  let clickStartY = null
   canvas.addEventListener('mousedown', ev => {
     if (!state.chartGeom) return
     const rect = canvas.getBoundingClientRect()
     const dpr = window.devicePixelRatio || 1
     const y = (ev.clientY - rect.top) * dpr
-    // click on an existing order line -> drag to modify its price/trigger
+    // click on an existing order line -> edit price + qty (or drag to change price)
     const hit = (state.chartOrders || []).find(o => {
       const p = orderLinePrice(o)
       if (!(p > 0)) return false
@@ -1156,7 +1157,8 @@ function bindChartEvents() {
       return yy != null && Math.abs(yy - y) <= 8
     })
     if (hit) {
-      drag = { orderId: hit.orderId, price0: orderLinePrice(hit), y0: y }
+      drag = { orderId: hit.orderId, price0: orderLinePrice(hit), y0: y, qty0: hit.quantity }
+      clickStartY = y
       canvas.style.cursor = 'ns-resize'
       return
     }
@@ -1198,27 +1200,91 @@ function bindChartEvents() {
     const dpr = window.devicePixelRatio || 1
     const y = (ev.clientY - rect.top) * dpr
     const newPrice = priceForY(y)
+    const moved = Math.abs(y - (clickStartY || y)) > 6
     drag = null
+    clickStartY = null
     canvas.style.cursor = ''
     if (!(newPrice > 0)) return
     state.chartArm = null; updateChartArmUI(); $('chartTradeHint').textContent = ''
     const order = state.chartOrders.find(o => o.orderId === drag.orderId)
     if (!order) return
-    if (!(await askConfirm({ title: 'Modify order?', text: `Move #${String(order.orderId).slice(-6)} (${order.transactionType}) ₹${order.price.toFixed(2)} → ₹${newPrice.toFixed(2)}?`, okLabel: 'Modify' }))) return
+    if (moved) {
+      // quick drag: change price only
+      if (!(await askConfirm({ title: 'Modify order?', text: `Move #${String(order.orderId).slice(-6)} (${order.transactionType}) ₹${order.price.toFixed(2)} → ₹${newPrice.toFixed(2)}?`, okLabel: 'Modify' }))) return
+      try {
+        const out = await api('/api/orders/modify', { method: 'POST', body: JSON.stringify({ label: order.label, orderId: order.orderId, price: Math.round(newPrice * 100) / 100, quantity: order.quantity, confirm: true }) })
+        if (out.ok) { loadAndDrawChartOrders(); refreshLog(); refreshPositions(); showMessage(`Order modified @ ₹${newPrice.toFixed(2)}`) }
+        else showMessage(out.error || 'Modify failed')
+      } catch (err) { showMessage(err.message, 'Modify failed') }
+    } else {
+      // click: open inline editor for price + qty
+      openChartEdit(order, y)
+    }
+  })
+  // Edit overlay handlers
+  $('chartEditCancel')?.addEventListener('click', closeChartEdit)
+  $('chartEditSave')?.addEventListener('click', async () => {
+    const orderId = $('chartEditOrderId').textContent.trim()
+    const price = Number($('chartEditPrice').value)
+    const qty = Number($('chartEditQty').value)
+    if (!(price > 0)) { $('chartEditError').textContent = 'Enter a valid price'; $('chartEditError').hidden = false; return }
+    if (!Number.isInteger(qty) || qty < 1) { $('chartEditError').textContent = 'Enter a valid quantity'; $('chartEditError').hidden = false; return }
+    const order = state.chartOrders.find(o => String(o.orderId) === orderId)
+    if (!order) { closeChartEdit(); return }
+    const btn = $('chartEditSave'); btn.disabled = true; btn.textContent = 'Modifying…'
     try {
-      const out = await api('/api/orders/modify', { method: 'POST', body: JSON.stringify({ label: order.label, orderId: order.orderId, price: Math.round(newPrice * 100) / 100, confirm: true }) })
+      const out = await api('/api/orders/modify', { method: 'POST', body: JSON.stringify({ label: order.label, orderId, price: Math.round(price * 100) / 100, quantity: qty, confirm: true }) })
       if (out.ok) {
+        closeChartEdit()
         loadAndDrawChartOrders()
         refreshLog()
         refreshPositions()
-        showMessage(`Order modified @ ₹${newPrice.toFixed(2)}`)
+        showMessage(`Order modified @ ₹${price.toFixed(2)} · qty ${qty}`)
       } else {
-        showMessage(out.error || 'Modify failed')
+        $('chartEditError').textContent = out.error || 'Modify failed'
+        $('chartEditError').hidden = false
       }
     } catch (err) {
-      showMessage(err.message, 'Modify failed')
-    }
+      $('chartEditError').textContent = err.message
+      $('chartEditError').hidden = false
+    } finally { btn.disabled = false; btn.textContent = 'Modify order' }
   })
+  // close editor when clicking outside
+  document.addEventListener('mousedown', ev => {
+    if (!state.chartEdit) return
+    const wrap = $('chartEditWrap')
+    const card = $('chartEditWrap')?.querySelector('.chart-edit-card')
+    if (wrap && !wrap.hidden && !wrap.contains(ev.target)) closeChartEdit()
+  })
+}
+
+function openChartEdit(order, y) {
+  state.chartEdit = { orderId: order.orderId, y }
+  const wrap = $('chartEditWrap')
+  const card = wrap?.querySelector('.chart-edit-card')
+  if (!wrap) return
+  const title = $('chartEditOrderId'); if (title) title.textContent = String(order.orderId).slice(-6)
+  const px = $('chartEditPrice'); if (px) { px.value = orderLinePrice(order); px.focus() }
+  const qx = $('chartEditQty'); if (qx) qx.value = order.quantity
+  const err = $('chartEditError'); if (err) { err.hidden = true; err.textContent = '' }
+  wrap.hidden = false
+  // position near the line vertically, clamped into view
+  const g = state.chartGeom
+  if (g && card) {
+    const lineY = yForPrice(orderLinePrice(order))
+    const top = lineY != null ? Math.max(10, Math.min(lineY - 90, g.h - card.offsetHeight - 10)) : 120
+    card.style.position = 'absolute'
+    card.style.left = '50%'
+    card.style.transform = `translateX(-50%) translateY(${top}px)`
+  }
+}
+
+function closeChartEdit() {
+  state.chartEdit = null
+  const wrap = $('chartEditWrap')
+  if (wrap) wrap.hidden = true
+  const card = wrap?.querySelector('.chart-edit-card')
+  if (card) { card.style.position = ''; card.style.transform = ''; card.style.left = '' }
 }
 
 function hideStockChart() {

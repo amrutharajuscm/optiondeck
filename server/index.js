@@ -1047,8 +1047,10 @@ app.post('/api/orders/modify', async (req, res) => {
   const label = String(body.label || '')
   const orderId = String(body.orderId || '').trim()
   const newPrice = Number(body.price)
+  const newQty = Number(body.quantity)
   if (!label || !/^\d+$/.test(orderId)) return res.status(400).json({ error: 'label and numeric orderId are required' })
   if (!(newPrice > 0)) return res.status(400).json({ error: 'price must be greater than 0' })
+  if (newQty && (!Number.isInteger(newQty) || newQty < 1)) return res.status(400).json({ error: 'quantity must be a positive whole number' })
 
   const accounts = await getUserAccounts(req)
   const account = accountMap(accounts).get(label)
@@ -1078,14 +1080,14 @@ app.post('/api/orders/modify', async (req, res) => {
       orderId,
       orderType,
       legName: order.legName || null,
-      quantity: Number(order.quantity),
+      quantity: newQty && newQty > 0 ? newQty : Number(order.quantity),
       price: isStop ? Number(order.price || 0) : newPrice,
       disclosedQuantity: Number(order.disclosedQuantity || 0),
       triggerPrice: isStop ? newPrice : Number(order.triggerPrice || 0),
       validity: order.validity || 'DAY',
     }
     const response = await dhan.modifyOrder(account, orderId, payload)
-    res.json({ ok: true, label, orderId, orderType, price: newPrice, response })
+    res.json({ ok: true, label, orderId, orderType, price: newPrice, quantity: payload.quantity, response })
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message, errorCode: err.code ?? null })
   }
