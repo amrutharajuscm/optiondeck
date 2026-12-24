@@ -1525,8 +1525,12 @@ async function placeOrders() {
 
 function statusCell(result) {
   if (result.dryRun) return '<span class="pill">dry run</span>'
-  if (result.ok) return '<span class="pill good">placed</span>'
-  return `<span class="pill bad">failed${result.errorCode ? ' · ' + esc(result.errorCode) : ''}</span>`
+  const status = String(result.orderStatus || result.status || '').toUpperCase()
+  if (result.ok === false) return `<span class="pill bad">failed${result.errorCode ? ' · ' + esc(result.errorCode) : ''}</span>`
+  if (/CANCEL/.test(status)) return '<span class="pill bad">cancelled</span>'
+  if (/REJECT|EXPIR/.test(status)) return `<span class="pill bad">${esc(status.toLowerCase())}</span>`
+  if (status === 'TRADED') return '<span class="pill good">filled</span>'
+  return '<span class="pill good">placed</span>'
 }
 
 function renderBatch(batch) {
@@ -1539,7 +1543,13 @@ function renderBatch(batch) {
     ? 'No orders were sent to Dhan.'
     : `${ok} placed · ${failed} failed · ${String(batch.mode).toUpperCase()}`
 
-  const rows = batch.results.map(result => `
+  const rows = batch.results.map(result => {
+    const status = String(result.orderStatus || result.status || '').toUpperCase()
+    const canCancel = result.ok && ['PENDING', 'TRANSIT', 'PART_TRADED'].includes(status)
+    const action = canCancel
+      ? `<button type="button" class="cancel-order-btn" data-cancel-label="${esc(result.label)}" data-cancel-order="${esc(result.orderId)}">Cancel</button>`
+      : '—'
+    return `
     <tr>
       <td>${esc(result.label)}</td>
       <td>${statusCell(result)}</td>
@@ -1547,21 +1557,44 @@ function renderBatch(batch) {
       <td>${esc(result.orderStatus || result.status || '—')}</td>
       <td>${result.latencyMs != null ? esc(result.latencyMs) + ' ms' : '—'}</td>
       <td class="small muted">${esc(result.error || '')}</td>
-    </tr>`).join('')
+      <td>${action}</td>
+    </tr>`
+  }).join('')
 
   $('resultsBody').innerHTML =
     `<p class="muted small">${esc(meta)}</p>` +
-    table(['Account', 'Result', 'Order ID', 'Status', 'Latency', 'Error'], rows)
+    table(['Account', 'Result', 'Order ID', 'Status', 'Latency', 'Error', 'Action'], rows)
+
+  $('resultsBody').querySelectorAll('[data-cancel-order]').forEach(btn => {
+    btn.addEventListener('click', () => cancelPlacedOrder(btn.dataset.cancelLabel, btn.dataset.cancelOrder))
+  })
 
   $('refreshStatus').hidden = batch.dryRun || !batch.results.some(r => r.orderId)
   $('resultsPanel').scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-async function refreshStatus() {
-  if (!state.batch) return
-  const orders = state.batch.results
+async function cancelPlacedOrder(label, orderId) {
+  if (!(await askConfirm({
+    title: 'Cancel order?',
+    text: `Cancel order ${orderId} for ${label} on Dhan?`,
+    okLabel: 'Cancel order',
+  }))) return
+  try {
+    await api('/api/orders/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ label, orderId, confirm: true }),
+    })
+    await refreshStatus()
+  } catch (err) {
+    showMessage(err.message, 'Cancel failed')
+  }
+}
+
+async function refreshStatus(batch = state.batch) {
+  if (!batch) return
+  const orders = batch.results
     .filter(r => r.orderId)
-    .map(r => ({ label: r.label, orderId: r.orderId }))
+    .map(r => ({ label: r.label, orderId: r.orderId, batchId: batch.id }))
   if (orders.length === 0) return
 
   const button = $('refreshStatus')
@@ -1569,15 +1602,17 @@ async function refreshStatus() {
   try {
     const out = await api('/api/orders/status', { method: 'POST', body: JSON.stringify({ orders }) })
     out.results.forEach(update => {
-      const row = state.batch.results.find(
+      const row = batch.results.find(
         r => r.label === update.label && String(r.orderId) === String(update.orderId)
       )
       if (!row || !update.ok) return
       row.orderStatus = update.status || row.orderStatus
       row.filledQty = update.filledQty
       row.avgPrice = update.avgPrice
+      row.statusCheckedAt = new Date().toISOString()
     })
-    renderBatch(state.batch)
+    if (state.batch?.id === batch.id) renderBatch(batch)
+    refreshLog()
   } catch (err) {
     showMessage(err.message)
   } finally {
@@ -1695,13 +1730,16 @@ async function refreshLog() {
     $('log').innerHTML = batches.map(batch => {
       const ok = batch.results.filter(r => r.ok === true).length
       const failed = batch.results.filter(r => r.ok === false).length
+      const cancelled = batch.results.filter(r => /CANCEL/i.test(String(r.orderStatus || ''))).length
+      const statuses = [...new Set((batch.results || []).map(r => r.orderStatus).filter(Boolean))].join(', ')
+      const badgeText = cancelled ? `${cancelled} cancelled${failed ? ` · ${failed} failed` : ''}` : `${ok} ok${failed ? ` · ${failed} failed` : ''}`
       const order = batch.order || {}
       return `<button type="button" class="log-row" data-batch="${esc(batch.id)}">
         <span class="mono">${esc(new Date(batch.createdAt).toLocaleString())}</span>
         <span class="badge ${esc(batch.mode)}">${esc(String(batch.mode).toUpperCase())}</span>
         <span>${esc(order.transactionType || '')} ${esc(order.quantity ?? '')} × ${esc(order.securityId || '')}</span>
-        <span class="muted">${esc(order.exchangeSegment || '')} · ${esc(order.productType || '')}</span>
-        <span class="pill ${failed ? 'bad' : 'good'}">${ok} ok${failed ? ` · ${failed} failed` : ''}</span>
+        <span class="muted">${esc(order.exchangeSegment || '')} · ${esc(order.productType || '')}${statuses ? ` · ${esc(statuses)}` : ''}</span>
+        <span class="pill ${failed || cancelled ? 'bad' : 'good'}">${esc(badgeText)}</span>
       </button>`
     }).join('')
 
@@ -1711,6 +1749,7 @@ async function refreshLog() {
         if (batch) {
           state.batch = batch
           renderBatch(batch)
+          refreshStatus(batch)
         }
       })
     })

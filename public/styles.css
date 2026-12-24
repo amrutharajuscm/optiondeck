@@ -749,6 +749,8 @@ button.danger {
 /* exit button in table */
 .exit-btn { padding: 6px 10px; font-size: 11px; border-radius: 6px; background: rgba(239,68,68,0.15); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3); white-space: nowrap; }
 .exit-btn:hover { background: rgba(239,68,68,0.25); }
+.cancel-order-btn { padding: 5px 10px; font-size: 11px; border-radius: 6px; background: rgba(255,255,255,0.06); color: var(--text); border: 1px solid var(--line); white-space: nowrap; }
+.cancel-order-btn:hover { background: rgba(239,68,68,0.2); border-color: rgba(239,68,68,0.4); }
 
 
 /* ---- close all row ---- */

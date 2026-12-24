@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadAccounts, saveAccount, removeAccount, publicAccounts } from './accounts.js'
 import * as dhan from './dhan.js'
-import { appendBatch, listBatches } from './store.js'
+import { appendBatch, listBatches, saveBatch } from './store.js'
 import { searchInstruments, getIndexMeta, getIndexChain } from './instruments.js'
 import { initDb, getUserByEmail, listPendingUsers, getAllUsers, approveUser, rejectUser, setUserStatus } from './db.js'
 import {
@@ -865,6 +865,7 @@ app.post('/api/orders/status', async (req, res) => {
         return {
           label: row.label,
           orderId: row.orderId,
+          batchId: row.batchId || null,
           ok: true,
           status: order?.orderStatus ?? null,
           filledQty: order?.filledQty ?? order?.filled_quantity ?? null,
@@ -872,11 +873,60 @@ app.post('/api/orders/status', async (req, res) => {
           avgPrice: order?.averageTradedPrice ?? order?.average_traded_price ?? null,
         }
       } catch (err) {
-        return { label: row.label, orderId: row.orderId, ok: false, error: err.message }
+        return { label: row.label, orderId: row.orderId, batchId: row.batchId || null, ok: false, error: err.message }
       }
     })
   )
+
+  // Persist live status back into the batch log so "Recent batches" shows the
+  // real Dhan status (e.g. CANCELLED after the user cancels an order), not the
+  // original TRANSIT/PENDING snapshot from placement time.
+  const byBatch = new Map()
+  for (const update of results) {
+    if (update.ok && update.batchId) {
+      if (!byBatch.has(update.batchId)) byBatch.set(update.batchId, [])
+      byBatch.get(update.batchId).push(update)
+    }
+  }
+  for (const [batchId, updates] of byBatch) {
+    const [batch] = (await listBatches(req.user.id, 200)).filter(b => b.id === batchId)
+    if (!batch || !Array.isArray(batch.results)) continue
+    let changed = false
+    for (const update of updates) {
+      for (const row of batch.results) {
+        if (String(row.label) === String(update.label) && String(row.orderId) === String(update.orderId)) {
+          if (row.orderStatus !== update.status || row.filledQty !== update.filledQty) changed = true
+          row.orderStatus = update.status ?? row.orderStatus
+          row.filledQty = update.filledQty
+          row.remainingQty = update.remainingQty
+          row.avgPrice = update.avgPrice
+          row.statusCheckedAt = new Date().toISOString()
+        }
+      }
+    }
+    if (changed) await saveBatch(req.user.id, batch)
+  }
+
   res.json({ results })
+})
+
+app.post('/api/orders/cancel', async (req, res) => {
+  const body = req.body || {}
+  if (body.confirm !== true) return res.status(400).json({ error: 'confirm: true is required to cancel an order' })
+  const label = String(body.label || '')
+  const orderId = String(body.orderId || '').trim()
+  if (!label || !/^\d+$/.test(orderId)) return res.status(400).json({ error: 'label and numeric orderId are required' })
+
+  const accounts = await getUserAccounts(req)
+  const account = accountMap(accounts).get(label)
+  if (!account) return res.status(404).json({ error: 'unknown account' })
+
+  try {
+    await dhan.cancelOrder(account, orderId)
+    res.json({ ok: true, label, orderId })
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message, errorCode: err.code ?? null })
+  }
 })
 
 app.get('/api/orders/log', async (req, res) => {

@@ -429,6 +429,14 @@ export async function insertUserBatch(userId, batch) {
   )
 }
 
+export async function updateUserBatch(userId, batch) {
+  const result = await dbRun(
+    'UPDATE user_order_batches SET payload=? WHERE user_id=? AND id=?',
+    [JSON.stringify(batch), userId, batch.id],
+  )
+  return result.changes > 0
+}
+
 export async function listUserBatches(userId, limit = 20) {
   const n = Math.max(1, Math.min(Number(limit) || 20, 200))
   const rows = await dbAll(
