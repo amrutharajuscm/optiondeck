@@ -298,6 +298,8 @@ details[open] > summary::before { content: '－ '; }
 .chart-actions { flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .chart-intervals { margin-bottom: 0; }
 .chart-intervals button { padding: 6px 10px; font-size: 12px; }
+.index-chart-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.index-chart-btn { font-size: 12px; padding: 6px 10px; }
 .chart-trade-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .chart-trade-bar .chart-qty { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .chart-trade-bar .chart-qty input { width: 76px; background: #0b1528; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }

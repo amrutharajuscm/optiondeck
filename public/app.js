@@ -530,6 +530,15 @@ function bindStockUi() {
   const ordersBtn = $('chartOrdersBtn')
   if (ordersBtn) ordersBtn.addEventListener('click', loadAndDrawChartOrders)
 
+  // Index chart buttons (SENSEX / NIFTY / CRUDE)
+  document.querySelectorAll('.index-chart-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.chartArm = null
+      updateChartArmUI()
+      showIndexChart(btn.dataset.index)
+    })
+  })
+
   bindChartEvents()
   window.addEventListener('resize', () => { if (state.chart && !$('chartWrap').hidden) drawCandles(state._lastCandles || []) })
 }
@@ -807,6 +816,27 @@ function chartIntervalLabel(v) {
 
 function visibleCandleCount(width) {
   return Math.max(30, Math.min(160, Math.floor((width - 80) / 10)))
+}
+
+async function showIndexChart(underlying) {
+  const sec = INDEX_SECURITY[underlying]
+  if (!sec) { showMessage(`No security ID for ${underlying}`); return }
+  const target = {
+    securityId: String(sec),
+    exchangeSegment: 'IDX_I',
+    instrument: 'INDEX',
+    symbol: underlying,
+    name: underlying,
+  }
+  state.chart = target
+  state.chartOffset = 0
+  const wrap = $('chartWrap')
+  if (wrap) wrap.hidden = false
+  $('chartTitle').textContent = `${underlying} · Index (Dhan data)`
+  $('chartStatus').textContent = 'Loading index chart from Dhan...'
+  $('chartStatus').className = 'hint'
+  $('chartEmpty').hidden = true
+  await loadChart()
 }
 
 async function showStockChart(target) {

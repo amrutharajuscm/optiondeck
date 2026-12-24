@@ -134,6 +134,11 @@
             <span>Filter strikes</span>
             <input id="strikeFilter" inputmode="numeric" placeholder="e.g. 24000" />
           </label>
+          <div class="index-chart-btns">
+            <button type="button" class="ghost small-btn index-chart-btn" data-index="SENSEX">Chart SENSEX</button>
+            <button type="button" class="ghost small-btn index-chart-btn" data-index="NIFTY">Chart NIFTY</button>
+            <button type="button" class="ghost small-btn index-chart-btn" data-index="CRUDE">Chart CRUDE</button>
+          </div>
         </div>
 
         <div class="quote-bar">
@@ -176,10 +181,10 @@
           </div>
           <div class="chart-frame-wrap">
             <canvas id="chartCanvas"></canvas>
-            <div id="chartEmpty" class="chart-empty muted small">Select a stock to load chart.</div>
+            <div id="chartEmpty" class="chart-empty muted small">Select a stock or click Chart SENSEX / NIFTY / CRUDE to load chart.</div>
           </div>
           <p id="chartStatus" class="hint"></p>
-          <p class="muted small chart-legend">Blue = BUY · Orange = SELL · Red dashed = Stop-loss — drag a line up/down to modify its price (confirmation required).</p>
+          <p class="muted small chart-legend">Green = BUY · Red = SELL/stop-loss — dashed lines are orders; drag up/down to modify (confirmation required).</p>
         </div>
 
         <details>
