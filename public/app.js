@@ -1570,6 +1570,11 @@ function renderBatch(batch) {
     btn.addEventListener('click', () => cancelPlacedOrder(btn.dataset.cancelLabel, btn.dataset.cancelOrder))
   })
 
+  const statusError = $('orderBookStatusError')
+  if (statusError) {
+    statusError.textContent = batch.statusError || ''
+    statusError.hidden = !batch.statusError
+  }
   $('refreshStatus').hidden = batch.dryRun || !batch.results.some(r => r.orderId)
   $('resultsPanel').scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
@@ -1601,31 +1606,53 @@ async function cancelPlacedOrder(label, orderId) {
   }
 }
 
+function applyStatusUpdates(batch, updates) {
+  const problems = []
+  for (const update of updates || []) {
+    const row = (batch.results || []).find(
+      r => r.label === update.label && String(r.orderId) === String(update.orderId)
+    )
+    if (!row) continue
+    if (!update.ok) {
+      if (update.error) problems.push(`${update.orderId}: ${update.error}`)
+      // Cancelled orders can vanish from Dhan's day order book while a stale
+      // TRANSIT snapshot remains in our log — don't keep claiming TRANSIT.
+      if (update.notFound && /TRANSIT|PENDING|PART_TRADED/i.test(String(row.orderStatus || ''))) {
+        row.orderStatus = 'NOT FOUND (likely cancelled)'
+        row.statusCheckedAt = new Date().toISOString()
+      }
+      continue
+    }
+    row.orderStatus = update.status || row.orderStatus
+    row.filledQty = update.filledQty
+    row.avgPrice = update.avgPrice
+    row.statusCheckedAt = new Date().toISOString()
+  }
+  batch.statusError = problems.length ? `Status check: ${problems.join(' · ')}` : ''
+  return problems
+}
+
+function statusRequestFor(batch) {
+  return (batch.results || [])
+    .filter(r => r.orderId)
+    .map(r => ({
+      label: r.label,
+      orderId: r.orderId,
+      correlationId: r.payload?.correlationId || undefined,
+      batchId: batch.id,
+    }))
+}
+
 async function refreshStatus(batch = state.batch, quiet = false) {
   if (!batch) return
-  const orders = batch.results
-    .filter(r => r.orderId)
-    .map(r => ({ label: r.label, orderId: r.orderId, batchId: batch.id }))
+  const orders = statusRequestFor(batch)
   if (orders.length === 0) return
 
   const button = $('refreshStatus')
   button.disabled = true
   try {
     const out = await api('/api/orders/status', { method: 'POST', body: JSON.stringify({ orders }) })
-    const problems = []
-    out.results.forEach(update => {
-      const row = batch.results.find(
-        r => r.label === update.label && String(r.orderId) === String(update.orderId)
-      )
-      if (!row || !update.ok) {
-        if (!update.ok && update.error) problems.push(`${update.orderId}: ${update.error}`)
-        return
-      }
-      row.orderStatus = update.status || row.orderStatus
-      row.filledQty = update.filledQty
-      row.avgPrice = update.avgPrice
-      row.statusCheckedAt = new Date().toISOString()
-    })
+    const problems = applyStatusUpdates(batch, out.results)
     if (state.batch?.id === batch.id) renderBatch(batch)
     refreshLog({ sync: false })
     if (!quiet && problems.length) showMessage(problems.join('\n'), 'Status check failed')
@@ -1779,10 +1806,8 @@ async function refreshLog({ sync = true } = {}) {
     // Keep the Order Book accurate even if orders were cancelled in Dhan app/web.
     const orders = []
     for (const batch of batches) {
-      for (const r of batch.results || []) {
-        if (r.orderId && orders.length < 25) {
-          orders.push({ label: r.label, orderId: r.orderId, batchId: batch.id })
-        }
+      for (const req of statusRequestFor(batch)) {
+        if (orders.length < 25) orders.push(req)
       }
     }
     if (orders.length === 0) return
@@ -1790,15 +1815,15 @@ async function refreshLog({ sync = true } = {}) {
       method: 'POST',
       body: JSON.stringify({ orders }),
     })
+    const byBatch = new Map()
     for (const update of statusOut.results || []) {
-      if (!update.ok) continue
-      const batch = batches.find(b => b.id === update.batchId)
-      const row = batch?.results?.find(r => r.label === update.label && String(r.orderId) === String(update.orderId))
-      if (!row) continue
-      row.orderStatus = update.status || row.orderStatus
-      row.filledQty = update.filledQty
-      row.avgPrice = update.avgPrice
-      row.statusCheckedAt = new Date().toISOString()
+      if (!update.batchId) continue
+      if (!byBatch.has(update.batchId)) byBatch.set(update.batchId, [])
+      byBatch.get(update.batchId).push(update)
+    }
+    for (const [batchId, updates] of byBatch) {
+      const batch = batches.find(b => b.id === batchId)
+      if (batch) applyStatusUpdates(batch, updates)
     }
     renderLogRows(batches)
     if (state.batch) {

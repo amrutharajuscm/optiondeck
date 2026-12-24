@@ -874,21 +874,61 @@ app.post('/api/orders/status', async (req, res) => {
         return { label: row.label, orderId: row.orderId, batchId: row.batchId || null, ok: false, error: 'unknown account or orderId' }
       }
       const id = String(row.orderId)
+      const correlationId = String(row.correlationId || '').trim()
+      const errors = []
+
+      // 1) Direct lookup by order ID.
       try {
-        return shape(row, await dhan.getOrder(account, id))
-      } catch (err) {
-        // Fallback: Dhan's GET /orders/{id} can fail for some order states;
-        // the day's order book (GET /orders) still carries the current status.
-        try {
-          if (!orderBookCache.has(row.label)) orderBookCache.set(row.label, dhan.getOrders(account))
-          const list = await orderBookCache.get(row.label)
-          const orders = Array.isArray(list) ? list : (list?.data || [])
-          const match = orders.find(o => String(o?.orderId ?? o?.order_id) === id)
-          if (match) return shape(row, match)
-          return { label: row.label, orderId: row.orderId, batchId: row.batchId || null, ok: false, error: `Order ${id} not found in Dhan order book (${err.message})` }
-        } catch (fallbackErr) {
-          return { label: row.label, orderId: row.orderId, batchId: row.batchId || null, ok: false, error: `${err.message} · ${fallbackErr.message}` }
+        const order = await dhan.getOrder(account, id)
+        if (order?.orderStatus || order?.order_status) {
+          console.log(`[status] getOrder ${id} -> ${order.orderStatus ?? order.order_status}`)
+          return shape(row, order)
         }
+        errors.push(`getOrder ${id}: no orderStatus in response`)
+      } catch (err) {
+        errors.push(`getOrder ${id}: ${err.message}`)
+      }
+
+      // 2) Day's order book (GET /orders) — also matches by correlationId.
+      try {
+        if (!orderBookCache.has(row.label)) orderBookCache.set(row.label, dhan.getOrders(account))
+        const list = await orderBookCache.get(row.label)
+        const orders = Array.isArray(list) ? list : (list?.data || [])
+        const match = orders.find(o =>
+          String(o?.orderId ?? o?.order_id) === id ||
+          (correlationId && String(o?.correlationId ?? '') === correlationId)
+        )
+        if (match && (match.orderStatus || match.order_status)) {
+          console.log(`[status] orderBook ${id} -> ${match.orderStatus ?? match.order_status}`)
+          return shape(row, match)
+        }
+        errors.push(`orderBook: ${correlationId ? 'correlationId ' + correlationId + ' ' : ''}not found`)
+      } catch (err) {
+        errors.push(`orderBook: ${err.message}`)
+      }
+
+      // 3) Lookup by correlation ID (Dhan keeps status under external ID).
+      if (correlationId) {
+        try {
+          const order = await dhan.getOrderByCorrelationId(account, correlationId)
+          if (order?.orderStatus || order?.order_status) {
+            console.log(`[status] correlation ${id} -> ${order.orderStatus ?? order.order_status}`)
+            return shape(row, order)
+          }
+          errors.push(`correlationId ${correlationId}: no orderStatus`)
+        } catch (err) {
+          errors.push(`correlationId ${correlationId}: ${err.message}`)
+        }
+      }
+
+      console.log(`[status] failed ${id}: ${errors.join(' | ')}`)
+      return {
+        label: row.label,
+        orderId: row.orderId,
+        batchId: row.batchId || null,
+        ok: false,
+        notFound: errors.every(e => e.includes('not found')),
+        error: errors.join(' | '),
       }
     })
   )
