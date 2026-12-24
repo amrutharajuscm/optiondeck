@@ -1539,9 +1539,10 @@ function renderBatch(batch) {
 
   const ok = batch.results.filter(r => r.ok === true).length
   const failed = batch.results.filter(r => r.ok === false).length
+  const cancelled = batch.results.filter(r => /CANCEL/i.test(String(r.orderStatus || ''))).length
   const meta = batch.dryRun
     ? 'No orders were sent to Dhan.'
-    : `${ok} placed · ${failed} failed · ${String(batch.mode).toUpperCase()}`
+    : `${ok - cancelled} placed${cancelled ? ` · ${cancelled} cancelled` : ''}${failed ? ` · ${failed} failed` : ''} · ${String(batch.mode).toUpperCase()}`
 
   const rows = batch.results.map(result => {
     const status = String(result.orderStatus || result.status || '').toUpperCase()
@@ -1584,13 +1585,23 @@ async function cancelPlacedOrder(label, orderId) {
       method: 'POST',
       body: JSON.stringify({ label, orderId, confirm: true }),
     })
-    await refreshStatus()
+    // Dhan can briefly keep returning TRANSIT right after a cancel succeeds.
+    // Keep the Results window open and poll until CANCELLED is confirmed.
+    const batch = state.batch
+    for (let i = 0; i < 6; i += 1) {
+      await refreshStatus(batch, true)
+      const row = batch?.results?.find(r => r.label === label && String(r.orderId) === String(orderId))
+      if (row && /CANCEL|TRADED|REJECT|EXPIR/i.test(String(row.orderStatus || ''))) break
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+    await refreshLog()
   } catch (err) {
     showMessage(err.message, 'Cancel failed')
+    await refreshStatus()
   }
 }
 
-async function refreshStatus(batch = state.batch) {
+async function refreshStatus(batch = state.batch, quiet = false) {
   if (!batch) return
   const orders = batch.results
     .filter(r => r.orderId)
@@ -1614,7 +1625,7 @@ async function refreshStatus(batch = state.batch) {
     if (state.batch?.id === batch.id) renderBatch(batch)
     refreshLog()
   } catch (err) {
-    showMessage(err.message)
+    if (!quiet) showMessage(err.message)
   } finally {
     button.disabled = false
   }
