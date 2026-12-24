@@ -656,6 +656,7 @@ function actionCell(leg, strike, type) {
   return `<td class="leg-actions">
       <button type="button" class="bs buy" data-side="BUY" data-pick="${attr}" title="Buy ${esc(state.underlying)} ${strike} ${type}">B</button>
       <button type="button" class="bs sell" data-side="SELL" data-pick="${attr}" title="Sell ${esc(state.underlying)} ${strike} ${type}">S</button>
+      <button type="button" class="ghost small-btn chart-leg" data-security="${leg.securityId}" data-segment="${legPick(leg, strike, type).segment}" data-label="${esc(`${state.underlying} ${strike} ${type}`)}" title="Chart ${esc(state.underlying)} ${strike} ${type}">Chart</button>
     </td>`
 }
 
@@ -811,7 +812,7 @@ state.chartInterval = state.chartInterval || '15'
 state.chartOffset = state.chartOffset || 0
 
 function chartIntervalLabel(v) {
-  return ({'15':'15 min','30':'30 min','60':'1 hour','1D':'1 day','1W':'1 week','1M':'1 month'})[v] || v
+  return ({'1':'1 min','2':'2 min','3':'3 min','15':'15 min','30':'30 min','60':'1 hour','1D':'1 day','1W':'1 week','1M':'1 month'})[v] || v
 }
 
 function visibleCandleCount(width) {
@@ -834,6 +835,25 @@ async function showIndexChart(underlying) {
   if (wrap) wrap.hidden = false
   $('chartTitle').textContent = `${underlying} · Index (Dhan data)`
   $('chartStatus').textContent = 'Loading index chart from Dhan...'
+  $('chartStatus').className = 'hint'
+  $('chartEmpty').hidden = true
+  await loadChart()
+}
+
+async function showOptionChart(securityId, segment, label) {
+  const target = {
+    securityId: String(securityId),
+    exchangeSegment: segment || 'NSE_FNO',
+    instrument: 'OPTION',
+    symbol: label,
+    name: label,
+  }
+  state.chart = target
+  state.chartOffset = 0
+  const wrap = $('chartWrap')
+  if (wrap) wrap.hidden = false
+  $('chartTitle').textContent = `${label} · Option (Dhan data)`
+  $('chartStatus').textContent = 'Loading option chart from Dhan...'
   $('chartStatus').className = 'hint'
   $('chartEmpty').hidden = true
   await loadChart()
@@ -1342,6 +1362,13 @@ function renderOptions(chain) {
 
   wrap.innerHTML = `<div class="chain-scroll">${table(['CALL', 'CE LTP', 'Strike', 'PE LTP', 'PUT'], rows)}</div>`
   bindLegActions(wrap)
+
+  // Chart buttons on option legs
+  wrap.querySelectorAll('.chart-leg').forEach(btn => {
+    btn.addEventListener('click', () => {
+      showOptionChart(btn.dataset.security, btn.dataset.segment, btn.dataset.label)
+    })
+  })
 
   state.quoteSegment = chain.exchangeSegment
   state.quoteIds = strikes.flatMap(s => [s.ce?.securityId, s.pe?.securityId]).filter(Boolean)

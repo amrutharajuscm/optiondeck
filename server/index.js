@@ -1341,7 +1341,7 @@ app.post('/api/charts/candles', async (req, res) => {
   const interval = String(body.interval || '15').toUpperCase()
   if (!/^\d+$/.test(securityId)) return res.status(400).json({ error: 'securityId is required' })
 
-  const allowed = new Set(['15','30','60','1D','1W','1M'])
+  const allowed = new Set(['1','2','3','15','30','60','1D','1W','1M'])
   if (!allowed.has(interval)) return res.status(400).json({ error: 'Unsupported interval' })
 
   const now = new Date()
@@ -1352,10 +1352,17 @@ app.post('/api/charts/candles', async (req, res) => {
 
   let mode = 'intraday'
   let fromDate = toDate
-  let intradayInterval = '15'
+  let intradayInterval = '1'
   let aggregate = null
 
-  if (interval === '15' || interval === '30' || interval === '60') {
+  // 1m/2m/3m use Dhan's native 1m intraday; 2m/3m are aggregated server-side.
+  if (interval === '1' || interval === '2' || interval === '3') {
+    mode = 'intraday'
+    intradayInterval = '1'
+    fromDate = fmt(new Date(istNow.getTime() - 10 * 24 * 60 * 60 * 1000))
+    if (interval === '2') aggregate = 2
+    if (interval === '3') aggregate = 3
+  } else if (interval === '15' || interval === '30' || interval === '60') {
     mode = 'intraday'
     intradayInterval = interval
     fromDate = fmt(new Date(istNow.getTime() - 10 * 24 * 60 * 60 * 1000))
@@ -1384,7 +1391,9 @@ app.post('/api/charts/candles', async (req, res) => {
         ? await dhan.getHistoricalCandles(account, payload)
         : await dhan.getIntradayCandles(account, payload)
       let candles = normalizeCandles(raw)
-      if (aggregate) candles = aggregateCandles(candles, aggregate)
+      if (aggregate === 'week') candles = aggregateCandles(candles, 'week')
+      else if (aggregate === 'month') candles = aggregateCandles(candles, 'month')
+      else if (typeof aggregate === 'number' && aggregate > 1) candles = aggregateByMinutes(candles, aggregate)
       return res.json({ ok: true, mode, interval, securityId, exchangeSegment, instrument, account: account.label, candles })
     } catch (err) {
       errors.push({ label: account.label, code: err.code || null, message: err.message })
@@ -1444,6 +1453,29 @@ function aggregateCandles(candles, bucket) {
       cur.c = c.c
       cur.v = (cur.v || 0) + (c.v || 0)
       // keep first candle's t as bucket start
+    }
+  }
+  if (cur) out.push(cur)
+  return out
+}
+
+// Aggregate 1m candles into N-minute buckets (e.g. 2m, 3m).
+// Buckets are time-aligned: floor(t / (N*60)) * (N*60).
+function aggregateByMinutes(candles, n) {
+  if (!candles.length || n <= 1) return candles
+  const bucketMs = n * 60 * 1000
+  const out = []
+  let cur = null
+  for (const c of candles) {
+    const key = Math.floor(c.t / (n * 60)) * (n * 60)
+    if (cur === null || cur.t !== key) {
+      if (cur) out.push(cur)
+      cur = { t: key, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 }
+    } else {
+      cur.h = Math.max(cur.h, c.h)
+      cur.l = Math.min(cur.l, c.l)
+      cur.c = c.c
+      cur.v = (cur.v || 0) + (c.v || 0)
     }
   }
   if (cur) out.push(cur)
