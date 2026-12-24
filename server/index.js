@@ -450,13 +450,14 @@ app.get('/api/health', async (req, res) => {
 
 // Diagnostic: shows the outbound IP used to reach Dhan (proxy IP if PROXY_URL is set).
 app.get('/api/egress-ip', async (_req, res) => {
-  try {
-    const r = await dhan.outboundFetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) })
-    const json = await r.json()
-    res.json({ ok: true, ip: json.ip || null, proxy: dhan.proxyInfo() })
-  } catch (err) {
-    res.status(502).json({ error: err.message, proxy: dhan.proxyInfo() })
+  for (const url of ['https://api64.ipify.org?format=json', 'https://api.ipify.org?format=json']) {
+    try {
+      const r = await dhan.outboundFetch(url, { signal: AbortSignal.timeout(8000) })
+      const json = await r.json()
+      if (json.ip) return res.json({ ok: true, ip: json.ip, proxy: dhan.proxyInfo() })
+    } catch { /* try next endpoint */ }
   }
+  res.status(502).json({ error: 'Could not detect outbound IP', proxy: dhan.proxyInfo() })
 })
 
 app.get('/api/config', async (req, res) => {
