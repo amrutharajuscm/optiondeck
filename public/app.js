@@ -31,6 +31,25 @@ function syncProductForSegment(segment) {
   return true
 }
 
+// In-app confirmation dialog so Cancel always closes the window cleanly
+// (native browser confirm() can be missing/hard to dismiss inside a PWA).
+let confirmResolver = null
+
+function closeConfirm(result) {
+  $('confirmModal').hidden = true
+  const resolve = confirmResolver
+  confirmResolver = null
+  if (resolve) resolve(result)
+}
+
+function askConfirm({ title = 'Confirm', text = '', okLabel = 'Confirm' } = {}) {
+  $('confirmTitle').textContent = title
+  $('confirmText').textContent = text
+  $('confirmOk').textContent = okLabel
+  $('confirmModal').hidden = false
+  return new Promise(resolve => { confirmResolver = resolve })
+}
+
 async function api(path, options = {}) {
   const res = await fetch(path, {
     method: options.method || 'GET',
@@ -229,7 +248,7 @@ function renderAccounts() {
     })
 
     row.querySelector('.remove-btn').addEventListener('click', async () => {
-      if (!window.confirm(`Remove account "${account.label}"? Its token is deleted from accounts.json.`)) return
+      if (!(await askConfirm({ title: 'Remove account?', text: `Remove account "${account.label}"? Its stored token will be deleted.`, okLabel: 'Remove account' }))) return
       try {
         await api(`/api/accounts/${encodeURIComponent(account.label)}`, { method: 'DELETE' })
         state.selected.delete(account.label)
@@ -1467,7 +1486,7 @@ async function placeOrders() {
     `Mode: ${state.config.mode.toUpperCase()}`,
   ].join('\n')
 
-  if (!window.confirm(`Place this order?\n\n${summary}`)) return
+  if (!(await askConfirm({ title: 'Place this order?', text: summary, okLabel: 'Place orders' }))) return
 
   const button = $('place')
   button.disabled = true
@@ -1745,6 +1764,19 @@ $('checkAccounts').addEventListener('click', checkAccounts)
 $('setIpBtn').addEventListener('click', setIp)
 $('checkConnection').addEventListener('click', checkConnection)
 $('saveAccount').addEventListener('click', saveAccount)
+// Confirm modal
+$('confirmCancel').addEventListener('click', () => closeConfirm(false))
+$('confirmModalClose').addEventListener('click', () => closeConfirm(false))
+$('confirmOk').addEventListener('click', () => closeConfirm(true))
+$('confirmModal').addEventListener('click', event => {
+  if (event.target === $('confirmModal')) closeConfirm(false)
+})
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return
+  if (!$('confirmModal').hidden) closeConfirm(false)
+  else if (!$('exitModal').hidden) closeExitModal()
+})
+
 // Exit modal
 $('exitModalClose').addEventListener('click', closeExitModal)
 $('exitCancel').addEventListener('click', closeExitModal)
