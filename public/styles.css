@@ -298,6 +298,14 @@ details[open] > summary::before { content: '－ '; }
 .chart-actions { flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .chart-intervals { margin-bottom: 0; }
 .chart-intervals button { padding: 6px 10px; font-size: 12px; }
+.chart-trade-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.chart-trade-bar .chart-qty { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.chart-trade-bar .chart-qty input { width: 76px; background: #0b1528; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
+.chart-buy-btn { background: rgba(45,212,191,0.18); color: #5eead4; border: 1px solid rgba(45,212,191,0.4); }
+.chart-sell-btn { background: rgba(251,113,133,0.18); color: #fda4af; border: 1px solid rgba(251,113,133,0.4); }
+.chart-buy-btn.armed, .chart-sell-btn.armed { box-shadow: 0 0 0 2px rgba(255,255,255,0.25); font-weight: 700; }
+.chart-legend { margin: 6px 0 0; }
+.chart-frame-wrap canvas { cursor: crosshair; }
 
 .small-seg { margin-bottom: 10px; }
 .small-seg button { padding: 7px 14px; font-size: 12px; }

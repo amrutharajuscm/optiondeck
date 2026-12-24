@@ -190,6 +190,7 @@ export async function getQuotes(account, segment, securityIds) {
 export const placeOrder = (account, payload) => dhanFetch(account, 'POST', '/orders', payload)
 export const getOrder = (account, orderId) => dhanFetch(account, 'GET', `/orders/${encodeURIComponent(orderId)}`)
 export const getOrders = account => dhanFetch(account, 'GET', '/orders')
+export const modifyOrder = (account, orderId, payload) => dhanFetch(account, 'PUT', `/orders/${encodeURIComponent(orderId)}`, payload)
 export const getOrderByCorrelationId = (account, correlationId) => dhanFetch(account, 'GET', `/orders/external/${encodeURIComponent(correlationId)}`)
 export const cancelOrder = (account, orderId) => dhanFetch(account, 'DELETE', `/orders/${encodeURIComponent(orderId)}`)
 export const getFundLimits = account => dhanFetch(account, 'GET', '/fundlimit')

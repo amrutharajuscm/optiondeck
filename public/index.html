@@ -166,11 +166,20 @@
               <button id="closeChartBtn" class="ghost small-btn" type="button">Close</button>
             </div>
           </div>
+          <div class="chart-trade-bar">
+            <span class="muted small">On-chart:</span>
+            <button id="chartBuyBtn" class="chart-buy-btn small-btn" type="button">BUY @ click</button>
+            <button id="chartSellBtn" class="chart-sell-btn small-btn" type="button">SELL @ click</button>
+            <label class="chart-qty">Qty <input id="chartQty" type="number" min="1" step="1" value="1" /></label>
+            <button id="chartOrdersBtn" class="ghost small-btn" type="button">Load open orders</button>
+            <span id="chartTradeHint" class="muted small"></span>
+          </div>
           <div class="chart-frame-wrap">
             <canvas id="chartCanvas"></canvas>
             <div id="chartEmpty" class="chart-empty muted small">Select a stock to load chart.</div>
           </div>
           <p id="chartStatus" class="hint"></p>
+          <p class="muted small chart-legend">Blue = BUY · Orange = SELL · Red dashed = Stop-loss — drag a line up/down to modify its price (confirmation required).</p>
         </div>
 
         <details>

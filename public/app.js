@@ -4,6 +4,7 @@ const state = {
   quotes: {}, quoteIds: [], quoteSegment: null, quoteError: null, quoteAt: null, quoteAccount: null, quoteTimer: null, quotePlanMissing: false,
   spot: {},
   currentLotSize: 1,
+  chartGeom: null, chartArm: null, chartHoverY: null, chartOrders: [], chartDrag: null,
 }
 let manualTimer = null
 
@@ -521,6 +522,15 @@ function bindStockUi() {
 
   const refresh = $('chartRefreshBtn')
   if (refresh) refresh.addEventListener('click', () => { if (state.chart) loadChart() })
+
+  const buyBtn = $('chartBuyBtn')
+  if (buyBtn) buyBtn.addEventListener('click', () => toggleChartArm('BUY'))
+  const sellBtn = $('chartSellBtn')
+  if (sellBtn) sellBtn.addEventListener('click', () => toggleChartArm('SELL'))
+  const ordersBtn = $('chartOrdersBtn')
+  if (ordersBtn) ordersBtn.addEventListener('click', loadAndDrawChartOrders)
+
+  bindChartEvents()
   window.addEventListener('resize', () => { if (state.chart && !$('chartWrap').hidden) drawCandles(state._lastCandles || []) })
 }
 
@@ -957,6 +967,228 @@ function drawCandles(candles) {
   if (status && status.className.includes('ok')) {
     status.textContent = `${chartIntervalLabel(state.chartInterval)} · ${fmt(a.t)} → ${fmt(b.t)} · ${candles.length} candles loaded (scroll to view older/newer). Latest close: ${Number(candles[candles.length-1].c).toFixed(2)}`
   }
+
+  // stable geometry for price<->pixel (full range so order lines don't jump on scroll)
+  const allHighs = candles.map(c => c.h)
+  const allLows = candles.map(c => c.l)
+  const fmin = Math.min(...allLows), fmax = Math.max(...allHighs)
+  const frange = (fmax - fmin) || 1
+  const fmin2 = fmin - frange * 0.05, fmax2 = fmax + frange * 0.05
+  state.chartGeom = { pad, plotW, plotH, min: fmin2, max: fmax2, n, step, w, h, viewStart: start }
+
+  drawChartOrders()
+}
+
+/* ---------- on-chart trading ---------- */
+
+function yForPrice(price) {
+  const g = state.chartGeom
+  if (!g) return null
+  const y = g.pad.top + (g.max - price) * (g.plotH / (g.max - g.min || 1))
+  return Math.max(g.pad.top, Math.min(g.pad.top + g.plotH, y))
+}
+
+function priceForY(y) {
+  const g = state.chartGeom
+  if (!g) return null
+  return g.max - (y - g.pad.top) * (g.max - g.min) / (g.plotH || 1)
+}
+
+function orderLinePrice(o) {
+  const t = String(o.orderType || '').toUpperCase()
+  if (t === 'LIMIT') return Number(o.price || 0)
+  return Number(o.triggerPrice || o.price || 0)
+}
+
+function lineColorFor(side) {
+  return (side || '').toUpperCase() === 'BUY' ? '#22c55e' : '#ef4444'
+}
+
+function drawChartOrders() {
+  const canvas = $('chartCanvas')
+  const g = state.chartGeom
+  if (!canvas || !g) return
+  const ctx = canvas.getContext('2d')
+  const dpr = window.devicePixelRatio || 1
+  const w = g.w, h = g.h
+  const pad = g.pad, plotW = g.plotW
+  const x0 = pad.left, x1 = w - pad.right
+
+  ctx.save()
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  for (const o of state.chartOrders || []) {
+    const price = orderLinePrice(o)
+    if (!(price > 0)) continue
+    const y = yForPrice(price)
+    if (y == null) continue
+    const side = String(o.transactionType || '').toUpperCase()
+    const color = lineColorFor(side)
+    ctx.strokeStyle = color
+    ctx.lineWidth = 2
+    ctx.setLineDash([6, 4])
+    ctx.beginPath()
+    ctx.moveTo(x0, y)
+    ctx.lineTo(x1, y)
+    ctx.stroke()
+    ctx.setLineDash([])
+    const label = `${side} #${String(o.orderId).slice(-6)} ₹${price.toFixed(2)}`
+    ctx.fillStyle = color
+    ctx.font = '12px sans-serif'
+    ctx.fillText(label, x1 + 6, y + 5)
+    ctx.fillStyle = '#9fb0d0'
+    ctx.font = '11px sans-serif'
+    ctx.fillText(o.orderType, x1 + 6, y + 18)
+  }
+  ctx.restore()
+}
+
+function toggleChartArm(side) {
+  if (state.chartArm === side) { state.chartArm = null; $('chartTradeHint').textContent = ''; updateChartArmUI(); return }
+  state.chartArm = side
+  const hint = $('chartTradeHint')
+  if (hint) hint.textContent = `Chart armed: click chart to place ${side} LIMIT @ clicked price`
+  updateChartArmUI()
+}
+
+function updateChartArmUI() {
+  const buy = $('chartBuyBtn'), sell = $('chartSellBtn')
+  if (buy) buy.classList.toggle('armed', state.chartArm === 'BUY')
+  if (sell) sell.classList.toggle('armed', state.chartArm === 'SELL')
+}
+
+async function placeChartOrder(side) {
+  const g = state.chartGeom
+  if (!g || !state.chart) { showMessage('Chart not ready'); return }
+  const price = priceForY(state.chartHoverY || 0)
+  if (!(price > 0)) { showMessage('Click on the chart to set the price'); return }
+  const securityId = state.chart.securityId
+  const accounts = [...(state.selected || [])]
+  if (!accounts.length) { showMessage('Select at least one account'); return }
+  const segment = state.chart.exchangeSegment || 'NSE_EQ'
+  const products = allowedProducts(segment)
+  const product = products.includes('INTRADAY') ? 'INTRADAY' : (products[0] || 'CNC')
+  const qty = Number($('chartQty').value) || 1
+  const order = {
+    transactionType: side,
+    exchangeSegment: segment,
+    productType: product,
+    orderType: 'LIMIT',
+    validity: 'DAY',
+    securityId: String(securityId),
+    quantity: qty,
+    price: Math.round(price * 100) / 100,
+    accounts,
+  }
+  const summary = `${side} ${qty} × ${securityId} @ ₹${order.price} (${segment} · ${product})`
+  if (!(await askConfirm({ title: 'Place chart order?', text: summary + '\nMode: ' + (state.config && state.config.mode ? state.config.mode.toUpperCase() : 'LIVE'), okLabel: 'Place order' }))) return
+  state.chartArm = null; updateChartArmUI(); $('chartTradeHint').textContent = ''
+  try {
+    const out = await api('/api/orders/place', { method: 'POST', body: JSON.stringify({ ...order, confirm: true }) })
+    state.batch = out
+    renderBatch(out)
+    refreshLog()
+    refreshPositions()
+    loadAndDrawChartOrders()
+    showMessage(`Chart ${side} order placed`)
+  } catch (err) {
+    showMessage(err.message, 'Chart order failed')
+  }
+}
+
+async function loadAndDrawChartOrders() {
+  if (!state.chart) return
+  const accountsParam = [...(state.selected || [])].map(a => a.label).join(',')
+  try {
+    const out = await api(`/api/orders/open?securityId=${encodeURIComponent(state.chart.securityId)}&accounts=${encodeURIComponent(accountsParam)}`)
+    state.chartOrders = out.orders || []
+    if (out.errors && out.errors.length) $('chartTradeHint').textContent = out.errors.join(' ; ')
+    drawChartOrders()
+  } catch (err) {
+    state.chartOrders = []
+    drawChartOrders()
+  }
+}
+
+function bindChartEvents() {
+  const canvas = $('chartCanvas')
+  if (!canvas) return
+  let drag = null
+  canvas.addEventListener('mousedown', ev => {
+    if (!state.chartGeom) return
+    const rect = canvas.getBoundingClientRect()
+    const dpr = window.devicePixelRatio || 1
+    const y = (ev.clientY - rect.top) * dpr
+    // click on an existing order line -> drag to modify its price/trigger
+    const hit = (state.chartOrders || []).find(o => {
+      const p = orderLinePrice(o)
+      if (!(p > 0)) return false
+      const yy = yForPrice(p)
+      return yy != null && Math.abs(yy - y) <= 8
+    })
+    if (hit) {
+      drag = { orderId: hit.orderId, price0: orderLinePrice(hit), y0: y }
+      canvas.style.cursor = 'ns-resize'
+      return
+    }
+    // otherwise if armed -> place order at click price
+    if (state.chartArm) {
+      const p = priceForY(y)
+      if (p > 0) { state.chartHoverY = y; placeChartOrder(state.chartArm) }
+      return
+    }
+  }, { passive: false })
+  window.addEventListener('mousemove', ev => {
+    if (!drag) return
+    const canvas = $('chartCanvas')
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const dpr = window.devicePixelRatio || 1
+    const y = (ev.clientY - rect.top) * dpr
+    state.chartHoverY = y
+    drawCandles(state._lastCandles || [])
+    drawChartOrders()
+    const ctx = canvas.getContext('2d')
+    const dpr2 = window.devicePixelRatio || 1
+    ctx.save(); ctx.setTransform(dpr2, 0, 0, dpr2, 0, 0)
+    const p = priceForY(y)
+    if (p > 0) {
+      const yy = yForPrice(p)
+      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.setLineDash([4, 4])
+      ctx.beginPath(); ctx.moveTo(10, yy); ctx.lineTo((canvas.width / dpr2) - 58, yy); ctx.stroke()
+      ctx.fillStyle = '#fbbf24'; ctx.font = '12px sans-serif'
+      ctx.fillText(`₹${p.toFixed(2)}`, 12, yy - 6)
+    }
+    ctx.restore()
+  }, { passive: false })
+  window.addEventListener('mouseup', async ev => {
+    if (!drag) return
+    const canvas = $('chartCanvas')
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const dpr = window.devicePixelRatio || 1
+    const y = (ev.clientY - rect.top) * dpr
+    const newPrice = priceForY(y)
+    drag = null
+    canvas.style.cursor = ''
+    if (!(newPrice > 0)) return
+    state.chartArm = null; updateChartArmUI(); $('chartTradeHint').textContent = ''
+    const order = state.chartOrders.find(o => o.orderId === drag.orderId)
+    if (!order) return
+    if (!(await askConfirm({ title: 'Modify order?', text: `Move #${String(order.orderId).slice(-6)} (${order.transactionType}) ₹${order.price.toFixed(2)} → ₹${newPrice.toFixed(2)}?`, okLabel: 'Modify' }))) return
+    try {
+      const out = await api('/api/orders/modify', { method: 'POST', body: JSON.stringify({ label: order.label, orderId: order.orderId, price: Math.round(newPrice * 100) / 100, confirm: true }) })
+      if (out.ok) {
+        loadAndDrawChartOrders()
+        refreshLog()
+        refreshPositions()
+        showMessage(`Order modified @ ₹${newPrice.toFixed(2)}`)
+      } else {
+        showMessage(out.error || 'Modify failed')
+      }
+    } catch (err) {
+      showMessage(err.message, 'Modify failed')
+    }
+  })
 }
 
 function hideStockChart() {

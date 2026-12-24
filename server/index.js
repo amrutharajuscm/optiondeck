@@ -984,6 +984,113 @@ app.post('/api/orders/cancel', async (req, res) => {
   }
 })
 
+const ACTIVE_ORDER_STATUSES = new Set(['PENDING', 'TRANSIT', 'PART_TRADED'])
+const MODIFIABLE_ORDER_TYPES = new Set(['LIMIT', 'STOP_LOSS', 'STOP_LOSS_MARKET'])
+
+function normalizeDhanOrder(label, o) {
+  return {
+    label,
+    orderId: String(o.orderId ?? ''),
+    correlationId: o.correlationId || '',
+    securityId: String(o.securityId ?? ''),
+    tradingSymbol: o.tradingSymbol || '',
+    exchangeSegment: o.exchangeSegment || '',
+    productType: o.productType || '',
+    transactionType: o.transactionType || '',
+    orderType: o.orderType || '',
+    orderStatus: o.orderStatus || '',
+    quantity: Number(o.quantity ?? 0),
+    filledQty: Number(o.filledQty ?? 0),
+    disclosedQuantity: Number(o.disclosedQuantity ?? 0),
+    price: Number(o.price ?? 0),
+    triggerPrice: Number(o.triggerPrice ?? 0),
+    validity: o.validity || 'DAY',
+    legName: o.legName || null,
+  }
+}
+
+// Chart overlay: open orders (including SL / target orders) for the selected
+// security, used to draw draggable price lines.
+app.get('/api/orders/open', async (req, res) => {
+  const accounts = await getUserAccounts(req)
+  const requested = String(req.query.accounts || '').split(',').map(s => s.trim()).filter(Boolean)
+  const selected = requested.length
+    ? accounts.filter(a => requested.includes(a.label))
+    : accounts
+  const securityId = String(req.query.securityId || '').trim()
+
+  const out = await Promise.all(selected.map(async account => {
+    try {
+      const raw = await dhan.getOrders(account)
+      const list = Array.isArray(raw) ? raw : (raw?.data || [])
+      return {
+        orders: list
+          .filter(o => ACTIVE_ORDER_STATUSES.has(String(o.orderStatus || '').toUpperCase()))
+          .filter(o => !securityId || String(o.securityId ?? '') === securityId)
+          .map(o => normalizeDhanOrder(account.label, o)),
+      }
+    } catch (err) {
+      return { orders: [], error: `${account.label}: ${err.message}` }
+    }
+  }))
+
+  res.json({
+    orders: out.flatMap(x => x.orders),
+    errors: out.map(x => x.error).filter(Boolean),
+  })
+})
+
+// Drag a BUY/SELL/SL line on the chart to modify its price / trigger price.
+app.post('/api/orders/modify', async (req, res) => {
+  const body = req.body || {}
+  if (body.confirm !== true) return res.status(400).json({ error: 'confirm: true is required to modify an order' })
+  const label = String(body.label || '')
+  const orderId = String(body.orderId || '').trim()
+  const newPrice = Number(body.price)
+  if (!label || !/^\d+$/.test(orderId)) return res.status(400).json({ error: 'label and numeric orderId are required' })
+  if (!(newPrice > 0)) return res.status(400).json({ error: 'price must be greater than 0' })
+
+  const accounts = await getUserAccounts(req)
+  const account = accountMap(accounts).get(label)
+  if (!account) return res.status(404).json({ error: 'unknown account' })
+
+  const liveSelected = dhan.accountEnv(account) === 'live'
+  if (liveSelected && !dhan.livePlacementAllowed()) {
+    return res.status(403).json({ error: 'Live order modification blocked. Set ALLOW_LIVE=true to allow real orders.' })
+  }
+
+  try {
+    let order
+    try {
+      order = await dhan.getOrder(account, orderId)
+    } catch {
+      const raw = await dhan.getOrders(account)
+      const list = Array.isArray(raw) ? raw : (raw?.data || [])
+      order = list.find(o => String(o.orderId ?? '') === orderId)
+    }
+    if (!order) return res.status(404).json({ error: `Order ${orderId} not found in Dhan order book` })
+    const orderType = String(order.orderType || '').toUpperCase()
+    if (!MODIFIABLE_ORDER_TYPES.has(orderType)) {
+      return res.status(400).json({ error: `Cannot modify price of ${orderType} order ${orderId}; cancel and re-place it instead` })
+    }
+    const isStop = orderType !== 'LIMIT'
+    const payload = {
+      orderId,
+      orderType,
+      legName: order.legName || null,
+      quantity: Number(order.quantity),
+      price: isStop ? Number(order.price || 0) : newPrice,
+      disclosedQuantity: Number(order.disclosedQuantity || 0),
+      triggerPrice: isStop ? newPrice : Number(order.triggerPrice || 0),
+      validity: order.validity || 'DAY',
+    }
+    const response = await dhan.modifyOrder(account, orderId, payload)
+    res.json({ ok: true, label, orderId, orderType, price: newPrice, response })
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message, errorCode: err.code ?? null })
+  }
+})
+
 app.get('/api/orders/log', async (req, res) => {
   const limit = Number(req.query.limit) || 20
   res.json({ batches: await listBatches(req.user.id, limit) })
