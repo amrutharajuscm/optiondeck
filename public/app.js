@@ -840,11 +840,18 @@ async function showIndexChart(underlying) {
   await loadChart()
 }
 
+function instrumentTypeFor(underlying) {
+  const u = String(underlying || '').toUpperCase()
+  if (u === 'CRUDE') return 'OPTFUT'
+  if (u === 'NIFTY' || u === 'SENSEX') return 'OPTIDX'
+  return 'OPTIDX'
+}
+
 async function showOptionChart(securityId, segment, label) {
   const target = {
     securityId: String(securityId),
-    exchangeSegment: segment || 'NSE_FNO',
-    instrument: 'OPTION',
+    exchangeSegment: segment || currentUnderlying()?.exchangeSegment || 'BSE_FNO',
+    instrument: instrumentTypeFor(state.underlying || 'SENSEX'),
     symbol: label,
     name: label,
   }
