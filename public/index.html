@@ -171,6 +171,8 @@
               <button id="chartScrollRight" class="ghost small-btn" type="button" title="Scroll right">▶</button>
               <button id="chartLatestBtn" class="ghost small-btn" type="button" title="Go to latest">Latest</button>
               <button id="chartRefreshBtn" class="ghost small-btn" type="button">Refresh</button>
+              <button id="chartZoomOut" class="ghost small-btn" type="button" title="Zoom out">−</button>
+              <button id="chartZoomIn" class="ghost small-btn" type="button" title="Zoom in">+</button>
               <button id="closeChartBtn" class="ghost small-btn" type="button">Close</button>
             </div>
           </div>
@@ -182,7 +184,7 @@
             <button id="chartOrdersBtn" class="ghost small-btn" type="button">Load open orders</button>
             <span id="chartTradeHint" class="muted small"></span>
           </div>
-          <div class="chart-frame-wrap">
+          <div id="chartFrame" class="chart-frame-wrap">
             <canvas id="chartCanvas"></canvas>
             <div id="chartEmpty" class="chart-empty muted small">Select a stock or click Chart SENSEX / NIFTY / CRUDE to load chart.</div>
           </div>

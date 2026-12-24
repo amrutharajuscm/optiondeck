@@ -345,9 +345,16 @@ details[open] > summary::before { content: '－ '; }
 .stock-pick:hover .stock-symbol { color: #93c5fd; }
 .stock-symbol { font-weight: 700; font-size: 13px; letter-spacing: .02em; }
 .chart-wrap { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
-.chart-frame-wrap { position: relative; width: 100%; height: 520px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: #050810; box-shadow: var(--shadow-sm); }
+.chart-frame-wrap { position: relative; width: 100%; height: 520px; border: 1px solid var(--line); border-radius: var(--radius); overflow: auto; background: #050810; box-shadow: var(--shadow-sm); }
 .chart-frame-wrap iframe { width: 100%; height: 100%; border: 0; }
 .chart-frame-wrap canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+
+/* Custom scrollbars for chart window */
+.chart-frame-wrap::-webkit-scrollbar { width: 10px; height: 10px; }
+.chart-frame-wrap::-webkit-scrollbar-track { background: #050810; border-radius: var(--radius); }
+.chart-frame-wrap::-webkit-scrollbar-thumb { background: #334155; border-radius: 6px; border: 2px solid #050810; }
+.chart-frame-wrap::-webkit-scrollbar-thumb:hover { background: #475569; }
+
 .chart-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:24px; text-align:center; background:rgba(5,8,16,0.85); border-radius: var(--radius); }
 .chart-empty[hidden] { display:none !important; }
 .small-select { background:#0f1a2e; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font-size:12px; }

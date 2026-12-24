@@ -4,7 +4,7 @@ const state = {
   quotes: {}, quoteIds: [], quoteSegment: null, quoteError: null, quoteAt: null, quoteAccount: null, quoteTimer: null, quotePlanMissing: false,
   spot: {},
   currentLotSize: 1,
-  chartGeom: null, chartArm: null, chartHoverY: null, chartOrders: [], chartDrag: null, chartEdit: null,
+  chartGeom: null, chartArm: null, chartHoverY: null, chartOrders: [], chartDrag: null, chartEdit: null, chartZoom: 1,
 }
 let manualTimer = null
 
@@ -518,10 +518,18 @@ function bindStockUi() {
   const right = $('chartScrollRight')
   if (right) right.addEventListener('click', () => scrollChart(-1)) // newer candles
   const latest = $('chartLatestBtn')
-  if (latest) latest.addEventListener('click', () => { state.chartOffset = 0; drawCandles(state._lastCandles || []) })
+  if (latest) latest.addEventListener('click', () => {
+    const frame = $('chartFrame')
+    if (frame) frame.scrollLeft = frame.scrollWidth - frame.clientWidth
+  })
 
   const refresh = $('chartRefreshBtn')
   if (refresh) refresh.addEventListener('click', () => { if (state.chart) loadChart() })
+
+  const zoomOut = $('chartZoomOut')
+  if (zoomOut) zoomOut.addEventListener('click', () => zoomChart(-0.3))
+  const zoomIn = $('chartZoomIn')
+  if (zoomIn) zoomIn.addEventListener('click', () => zoomChart(+0.3))
 
   const buyBtn = $('chartBuyBtn')
   if (buyBtn) buyBtn.addEventListener('click', () => toggleChartArm('BUY'))
@@ -914,53 +922,64 @@ async function loadChart() {
 }
 
 function scrollChart(direction) {
+  const frame = $('chartFrame')
+  if (!frame) return
+  const scrollStep = frame.clientWidth * 0.5
+  frame.scrollBy({ left: direction * scrollStep, behavior: 'smooth' })
+}
+
+function zoomChart(delta) {
+  const next = Math.max(0.4, Math.min(2.5, (state.chartZoom || 1) + delta))
+  if (next === (state.chartZoom || 1)) return
+  state.chartZoom = next
   const candles = state._lastCandles || []
-  if (!candles.length) return
-  const canvas = $('chartCanvas')
-  const width = canvas?.parentElement?.clientWidth || 800
-  const visible = visibleCandleCount(width)
-  const maxOffset = Math.max(0, candles.length - visible)
-  state.chartOffset = Math.max(0, Math.min(maxOffset, (state.chartOffset || 0) + direction * Math.max(5, Math.floor(visible * 0.4))))
-  drawCandles(candles)
+  if (candles.length) drawCandles(candles)
 }
 
 function drawCandles(candles) {
   const canvas = $('chartCanvas')
   const empty = $('chartEmpty')
-  if (!canvas) return
-  const parent = canvas.parentElement
-  const w = Math.max(320, parent.clientWidth - 2)
-  const h = Math.max(280, parent.clientHeight - 2)
+  const frame = $('chartFrame')
+  if (!canvas || !frame) return
   const dpr = window.devicePixelRatio || 1
-  canvas.width = Math.floor(w * dpr)
-  canvas.height = Math.floor(h * dpr)
-  canvas.style.width = w + 'px'
-  canvas.style.height = h + 'px'
-  const ctx = canvas.getContext('2d')
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.clearRect(0, 0, w, h)
-  ctx.fillStyle = '#0b1220'
-  ctx.fillRect(0, 0, w, h)
+  const zoom = Math.max(0.4, Math.min(2.5, state.chartZoom || 1))
+  const containerW = Math.max(320, frame.clientWidth - 2)
+  const containerH = Math.max(280, frame.clientHeight - 2)
 
   if (!candles.length) {
     if (empty) empty.hidden = false
+    canvas.style.width = containerW + 'px'
+    canvas.style.height = containerH + 'px'
+    canvas.width = Math.floor(containerW * dpr)
+    canvas.height = Math.floor(containerH * dpr)
+    const ctx = canvas.getContext('2d')
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, containerW, containerH)
     return
   }
   if (empty) empty.hidden = true
 
-  const visible = visibleCandleCount(w)
-  const maxOffset = Math.max(0, candles.length - visible)
-  state.chartOffset = Math.max(0, Math.min(maxOffset, state.chartOffset || 0))
-  const end = candles.length - state.chartOffset
-  const start = Math.max(0, end - visible)
-  const view = candles.slice(start, end)
-  if (!view.length) return
+  // All candles drawn; canvas grows wider than container → native scrollbars appear
+  const n = candles.length
+  const baseStep = 10
+  const step = baseStep * zoom
+  const canvasW = Math.max(containerW, n * step + 60)
+  const canvasH = containerH
+  canvas.style.width = canvasW + 'px'
+  canvas.style.height = canvasH + 'px'
+  canvas.width = Math.floor(canvasW * dpr)
+  canvas.height = Math.floor(canvasH * dpr)
+  const ctx = canvas.getContext('2d')
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, canvasW, canvasH)
+  ctx.fillStyle = '#0b1220'
+  ctx.fillRect(0, 0, canvasW, canvasH)
 
   const pad = { left: 10, right: 58, top: 14, bottom: 24 }
-  const plotW = w - pad.left - pad.right
-  const plotH = h - pad.top - pad.bottom
-  const highs = view.map(c => c.h)
-  const lows = view.map(c => c.l)
+  const plotW = canvasW - pad.left - pad.right
+  const plotH = canvasH - pad.top - pad.bottom
+  const highs = candles.map(c => c.h)
+  const lows = candles.map(c => c.l)
   let min = Math.min(...lows)
   let max = Math.max(...highs)
   if (!Number.isFinite(min) || !Number.isFinite(max) || min === max) { min -= 1; max += 1; }
@@ -968,11 +987,9 @@ function drawCandles(candles) {
   min -= range * 0.05
   max += range * 0.05
   const yFor = (price) => pad.top + (max - price) * (plotH / (max - min || 1))
-  const n = view.length
-  const step = plotW / Math.max(n, 1)
-  const bodyW = Math.max(2, Math.min(12, step * 0.62))
+  const bodyW = Math.max(2, Math.min(10, step * 0.55))
 
-  // grid
+  // grid + price labels (right side)
   ctx.strokeStyle = '#1f2a44'
   ctx.lineWidth = 1
   ctx.fillStyle = '#9fb0d0'
@@ -980,11 +997,11 @@ function drawCandles(candles) {
   for (let i = 0; i <= 4; i++) {
     const price = min + (max - min) * (i / 4)
     const y = yFor(price)
-    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke()
-    ctx.fillText(price.toFixed(2), w - pad.right + 4, y + 4)
+    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(canvasW - pad.right, y); ctx.stroke()
+    ctx.fillText(price.toFixed(2), canvasW - pad.right + 4, y + 4)
   }
 
-  view.forEach((c, i) => {
+  candles.forEach((c, i) => {
     const x = pad.left + i * step + step / 2
     const up = c.c >= c.o
     const color = up ? '#2dd4bf' : '#fb7185'
@@ -1004,34 +1021,34 @@ function drawCandles(candles) {
   // x labels
   ctx.fillStyle = '#9fb0d0'
   const labelEvery = Math.max(1, Math.floor(n / 6))
-  const isIntraday = ['15','30','60'].includes(state.chartInterval)
+  const isIntraday = ['1','2','3','15','30','60'].includes(state.chartInterval)
   for (let i = 0; i < n; i += labelEvery) {
     const x = pad.left + i * step + step / 2
-    const d = new Date(view[i].t * 1000)
+    const d = new Date(candles[i].t * 1000)
     const label = isNaN(d.getTime()) ? '' : (isIntraday
       ? d.toLocaleString('en-IN', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' })
       : d.toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'2-digit' }))
-    ctx.fillText(label, Math.max(pad.left, x - 24), h - 6)
+    ctx.fillText(label, Math.max(pad.left, x - 24), canvasH - 6)
   }
 
   // range hint
-  const a = view[0], b = view[view.length - 1]
+  const a = candles[0], b = candles[candles.length - 1]
   const fmt = (ts) => {
     const d = new Date(ts * 1000); if (isNaN(d.getTime())) return '';
     return isIntraday ? d.toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})
   }
   const status = $('chartStatus')
   if (status && status.className.includes('ok')) {
-    status.textContent = `${chartIntervalLabel(state.chartInterval)} · ${fmt(a.t)} → ${fmt(b.t)} · ${candles.length} candles loaded (scroll to view older/newer). Latest close: ${Number(candles[candles.length-1].c).toFixed(2)}`
+    status.textContent = `${chartIntervalLabel(state.chartInterval)} · ${fmt(a.t)} → ${fmt(b.t)} · ${candles.length} candles · zoom ${Math.round(zoom * 100)}% · Latest close: ${Number(b.c).toFixed(2)}`
   }
 
-  // stable geometry for price<->pixel (full range so order lines don't jump on scroll)
+  // geometry for price<->pixel and order lines (uses full canvas width so lines stay aligned on scroll)
   const allHighs = candles.map(c => c.h)
   const allLows = candles.map(c => c.l)
   const fmin = Math.min(...allLows), fmax = Math.max(...allHighs)
   const frange = (fmax - fmin) || 1
   const fmin2 = fmin - frange * 0.05, fmax2 = fmax + frange * 0.05
-  state.chartGeom = { pad, plotW, plotH, min: fmin2, max: fmax2, n, step, w, h, viewStart: start }
+  state.chartGeom = { pad, plotW, plotH, min: fmin2, max: fmax2, n, step, w: canvasW, h: canvasH }
 
   drawChartOrders()
 }
@@ -1170,84 +1187,129 @@ function bindChartEvents() {
   const canvas = $('chartCanvas')
   if (!canvas) return
   let drag = null
-  let clickStartY = null
-  canvas.addEventListener('mousedown', ev => {
-    if (!state.chartGeom) return
+  let clickStart = null
+  let raf = null
+
+  const canvasPos = () => {
     const rect = canvas.getBoundingClientRect()
     const dpr = window.devicePixelRatio || 1
+    return { rect, dpr }
+  }
+
+  canvas.addEventListener('mousedown', ev => {
+    if (!state.chartGeom) return
+    const { rect, dpr } = canvasPos()
+    const x = (ev.clientX - rect.left) * dpr
     const y = (ev.clientY - rect.top) * dpr
-    // click on an existing order line -> edit price + qty (or drag to change price)
+
+    // click on an existing order line -> open edit popup instantly (no drag delay)
     const hit = (state.chartOrders || []).find(o => {
       const p = orderLinePrice(o)
       if (!(p > 0)) return false
       const yy = yForPrice(p)
-      return yy != null && Math.abs(yy - y) <= 8
+      return yy != null && Math.abs(yy - y) <= 8 && Math.abs(x - (canvas.width / dpr - 58)) > 40
     })
     if (hit) {
-      drag = { orderId: hit.orderId, price0: orderLinePrice(hit), y0: y, qty0: hit.quantity }
-      clickStartY = y
-      canvas.style.cursor = 'ns-resize'
+      // Open edit popup immediately on mousedown for snappy response
+      openChartEdit(hit, y)
+      drag = null
+      clickStart = null
       return
     }
+
     // otherwise if armed -> place order at click price
     if (state.chartArm) {
       const p = priceForY(y)
       if (p > 0) { state.chartHoverY = y; placeChartOrder(state.chartArm) }
       return
     }
+
+    // potential drag on empty chart area: start tracking
+    drag = { x0: x, y0: y }
+    clickStart = { x, y }
+    canvas.style.cursor = 'ns-resize'
   }, { passive: false })
+
   window.addEventListener('mousemove', ev => {
     if (!drag) return
-    const canvas = $('chartCanvas')
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const dpr = window.devicePixelRatio || 1
-    const y = (ev.clientY - rect.top) * dpr
-    state.chartHoverY = y
-    drawCandles(state._lastCandles || [])
-    drawChartOrders()
-    const ctx = canvas.getContext('2d')
-    const dpr2 = window.devicePixelRatio || 1
-    ctx.save(); ctx.setTransform(dpr2, 0, 0, dpr2, 0, 0)
-    const p = priceForY(y)
-    if (p > 0) {
-      const yy = yForPrice(p)
-      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.setLineDash([4, 4])
-      ctx.beginPath(); ctx.moveTo(10, yy); ctx.lineTo((canvas.width / dpr2) - 58, yy); ctx.stroke()
-      ctx.fillStyle = '#fbbf24'; ctx.font = '12px sans-serif'
-      ctx.fillText(`₹${p.toFixed(2)}`, 12, yy - 6)
-    }
-    ctx.restore()
+    if (raf) return // throttle via rAF
+    raf = requestAnimationFrame(() => {
+      raf = null
+      const canvas = $('chartCanvas')
+      if (!canvas) return
+      const { rect, dpr } = canvasPos()
+      const x = (ev.clientX - rect.left) * dpr
+      const y = (ev.clientY - rect.top) * dpr
+      state.chartHoverY = y
+
+      // Only enter drag mode if moved beyond threshold
+      if (!drag.moved && (Math.abs(x - drag.x0) > 8 || Math.abs(y - drag.y0) > 8)) {
+        drag.moved = true
+      }
+      if (!drag.moved) return
+
+      drawCandles(state._lastCandles || [])
+      drawChartOrders()
+      const ctx = canvas.getContext('2d')
+      ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const p = priceForY(y)
+      if (p > 0) {
+        const yy = yForPrice(p)
+        ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2; ctx.setLineDash([4, 4])
+        ctx.beginPath(); ctx.moveTo(10, yy); ctx.lineTo((canvas.width / dpr) - 58, yy); ctx.stroke()
+        ctx.fillStyle = '#fbbf24'; ctx.font = '12px sans-serif'
+        ctx.fillText(`₹${p.toFixed(2)}`, 12, yy - 6)
+      }
+      ctx.restore()
+    })
   }, { passive: false })
+
   window.addEventListener('mouseup', async ev => {
     if (!drag) return
     const canvas = $('chartCanvas')
     if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const dpr = window.devicePixelRatio || 1
+    const { rect, dpr } = canvasPos()
+    const x = (ev.clientX - rect.left) * dpr
     const y = (ev.clientY - rect.top) * dpr
     const newPrice = priceForY(y)
-    const moved = Math.abs(y - (clickStartY || y)) > 6
+    const moved = drag.moved || Math.abs(x - drag.x0) > 8 || Math.abs(y - drag.y0) > 8
     drag = null
-    clickStartY = null
+    clickStart = null
     canvas.style.cursor = ''
+    cancelAnimationFrame(raf); raf = null
+
     if (!(newPrice > 0)) return
     state.chartArm = null; updateChartArmUI(); $('chartTradeHint').textContent = ''
-    const order = state.chartOrders.find(o => o.orderId === drag.orderId)
-    if (!order) return
-    if (moved) {
-      // quick drag: change price only
-      if (!(await askConfirm({ title: 'Modify order?', text: `Move #${String(order.orderId).slice(-6)} (${order.transactionType}) ₹${order.price.toFixed(2)} → ₹${newPrice.toFixed(2)}?`, okLabel: 'Modify' }))) return
-      try {
-        const out = await api('/api/orders/modify', { method: 'POST', body: JSON.stringify({ label: order.label, orderId: order.orderId, price: Math.round(newPrice * 100) / 100, quantity: order.quantity, confirm: true }) })
-        if (out.ok) { loadAndDrawChartOrders(); refreshLog(); refreshPositions(); showMessage(`Order modified @ ₹${newPrice.toFixed(2)}`) }
-        else showMessage(out.error || 'Modify failed')
-      } catch (err) { showMessage(err.message, 'Modify failed') }
-    } else {
-      // click: open inline editor for price + qty
-      openChartEdit(order, y)
+
+    // Click (no significant move) on empty area: place armed order
+    if (!moved && state.chartArm) {
+      const p = priceForY(y)
+      if (p > 0) { state.chartHoverY = y; placeChartOrder(state.chartArm) }
+      return
     }
+
+    // Drag on empty chart area with no armed side -> nothing to do
+    if (!moved) return
+
+    // Drag modified a price: find closest order line near the start Y to modify
+    const startPrice = priceForY(drag.y0)
+    if (!(startPrice > 0)) return
+    const order = (state.chartOrders || []).find(o => {
+      const p = orderLinePrice(o)
+      if (!(p > 0)) return false
+      const yy = yForPrice(p)
+      return yy != null && Math.abs(yy - drag.y0) <= 10
+    })
+    if (!order) return
+
+    if (!(await askConfirm({ title: 'Modify order?', text: `Move #${String(order.orderId).slice(-6)} (${order.transactionType}) ₹${order.price.toFixed(2)} → ₹${newPrice.toFixed(2)}?`, okLabel: 'Modify' }))) return
+    try {
+      const out = await api('/api/orders/modify', { method: 'POST', body: JSON.stringify({ label: order.label, orderId: order.orderId, price: Math.round(newPrice * 100) / 100, quantity: order.quantity, confirm: true }) })
+      if (out.ok) { loadAndDrawChartOrders(); refreshLog(); refreshPositions(); showMessage(`Order modified @ ₹${newPrice.toFixed(2)}`) }
+      else showMessage(out.error || 'Modify failed')
+    } catch (err) { showMessage(err.message, 'Modify failed') }
   })
+
   // Edit overlay handlers
   $('chartEditCancel')?.addEventListener('click', closeChartEdit)
   $('chartEditSave')?.addEventListener('click', async () => {
@@ -1280,7 +1342,6 @@ function bindChartEvents() {
   document.addEventListener('mousedown', ev => {
     if (!state.chartEdit) return
     const wrap = $('chartEditWrap')
-    const card = $('chartEditWrap')?.querySelector('.chart-edit-card')
     if (wrap && !wrap.hidden && !wrap.contains(ev.target)) closeChartEdit()
   })
 }
