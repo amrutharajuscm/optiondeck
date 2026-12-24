@@ -2,7 +2,7 @@
 // Static shell: network-first with cache fallback (so updates flow through).
 // /api requests are NEVER cached — trading data must stay live and private.
 // Bump CACHE when you change cached assets.
-const CACHE = 'optiondeck-v13'
+const CACHE = 'optiondeck-v14'
 const SHELL = [
   '/',
   '/login.html',

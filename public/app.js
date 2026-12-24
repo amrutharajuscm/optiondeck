@@ -37,6 +37,8 @@ let confirmResolver = null
 
 function closeConfirm(result) {
   $('confirmModal').hidden = true
+  $('confirmOk').hidden = false
+  $('confirmCancel').textContent = 'Cancel'
   const resolve = confirmResolver
   confirmResolver = null
   if (resolve) resolve(result)
@@ -46,6 +48,19 @@ function askConfirm({ title = 'Confirm', text = '', okLabel = 'Confirm' } = {}) 
   $('confirmTitle').textContent = title
   $('confirmText').textContent = text
   $('confirmOk').textContent = okLabel
+  $('confirmOk').hidden = false
+  $('confirmCancel').textContent = 'Cancel'
+  $('confirmModal').hidden = false
+  return new Promise(resolve => { confirmResolver = resolve })
+}
+
+// Single-button in-app notice (replaces native alert popups so every window
+// after placing an order has a Cancel / Close button that dismisses it).
+function showMessage(text, title = 'Notice', closeLabel = 'Cancel') {
+  $('confirmTitle').textContent = title
+  $('confirmText').textContent = text
+  $('confirmOk').hidden = true
+  $('confirmCancel').textContent = closeLabel
   $('confirmModal').hidden = false
   return new Promise(resolve => { confirmResolver = resolve })
 }
@@ -150,12 +165,12 @@ async function loadAdminUsers() {
     </tbody></table>`
     box.querySelectorAll('[data-approve]').forEach(btn => btn.addEventListener('click', async () => {
       btn.disabled = true
-      try { await api(`/api/admin/users/${btn.dataset.approve}/approve`, { method:'POST', body:'{}' }) } catch (e) { alert(e.message) }
+      try { await api(`/api/admin/users/${btn.dataset.approve}/approve`, { method:'POST', body:'{}' }) } catch (e) { showMessage(e.message) }
       loadAdminUsers()
     }))
     box.querySelectorAll('[data-reject]').forEach(btn => btn.addEventListener('click', async () => {
       btn.disabled = true
-      try { await api(`/api/admin/users/${btn.dataset.reject}/reject`, { method:'POST', body:'{}' }) } catch (e) { alert(e.message) }
+      try { await api(`/api/admin/users/${btn.dataset.reject}/reject`, { method:'POST', body:'{}' }) } catch (e) { showMessage(e.message) }
       loadAdminUsers()
     }))
   } catch (err) {
@@ -383,7 +398,7 @@ async function checkAccounts() {
       el.className = `status ${result.ip?.ordersAllowed === false ? 'warn' : 'good'}`
     })
   } catch (err) {
-    alert(err.message)
+    showMessage(err.message)
   } finally {
     button.disabled = false
     button.textContent = 'Check selected'
@@ -394,7 +409,7 @@ async function setIp() {
   const button = $('setIpBtn')
   const label = state.selected.size === 1 ? [...state.selected][0] : null
   if (!label) {
-    alert('Select exactly one account to set IP')
+    showMessage('Select exactly one account to set IP')
     return
   }
   const ip = prompt('Enter IP to whitelist (leave blank for current IP):', '')
@@ -406,13 +421,13 @@ async function setIp() {
       method: 'POST',
       body: JSON.stringify({ label, ip: ip.trim() }),
     })
-    alert('IP updated successfully')
+    showMessage('IP updated successfully')
   } catch (err) {
     // DH-905 is a known Dhan API issue - endpoint may not accept programmatic updates
     if (err.code === 'DH-905') {
-      alert('Dhan API returned an error (DH-905). This endpoint may not support programmatic IP updates.\n\nPlease whitelist your IP manually:\n1. Log into Dhan Web → Profile → Access DhanHQ APIs → IP Setup\n2. Add your IP there\n3. Regenerate your access token after adding the IP')
+      showMessage('Dhan API returned an error (DH-905). This endpoint may not support programmatic IP updates.\n\nPlease whitelist your IP manually:\n1. Log into Dhan Web → Profile → Access DhanHQ APIs → IP Setup\n2. Add your IP there\n3. Regenerate your access token after adding the IP')
     } else {
-      alert(err.message)
+      showMessage(err.message)
     }
   } finally {
     button.disabled = false
@@ -1438,7 +1453,7 @@ function validateLocally(order) {
 async function previewOrders() {
   const order = collect()
   const problems = validateLocally(order)
-  if (problems.length) return alert(problems.join('\n'))
+  if (problems.length) return showMessage(problems.join('\n'), 'Check order')
 
   const button = $('preview')
   button.disabled = true
@@ -1446,7 +1461,7 @@ async function previewOrders() {
     const out = await api('/api/orders/preview', { method: 'POST', body: JSON.stringify(order) })
     renderPreview(out)
   } catch (err) {
-    alert(err.message)
+    showMessage(err.message)
   } finally {
     button.disabled = false
   }
@@ -1477,7 +1492,7 @@ function renderPreview(out) {
 async function placeOrders() {
   const order = collect()
   const problems = validateLocally(order)
-  if (problems.length) return alert(problems.join('\n'))
+  if (problems.length) return showMessage(problems.join('\n'), 'Check order')
 
   const summary = [
     `${order.transactionType} ${order.quantity} × security ${order.securityId}`,
@@ -1501,7 +1516,7 @@ async function placeOrders() {
     refreshLog()
     refreshPositions()
   } catch (err) {
-    alert(`Order failed: ${err.message}`)
+    showMessage(err.message, 'Order failed')
   } finally {
     button.disabled = false
     button.textContent = 'Place orders'
@@ -1564,7 +1579,7 @@ async function refreshStatus() {
     })
     renderBatch(state.batch)
   } catch (err) {
-    alert(err.message)
+    showMessage(err.message)
   } finally {
     button.disabled = false
   }
@@ -1757,6 +1772,8 @@ $('orderType').addEventListener('change', syncPriceField)
 $('preview').addEventListener('click', previewOrders)
 $('place').addEventListener('click', placeOrders)
 $('refreshStatus').addEventListener('click', refreshStatus)
+$('previewClose').addEventListener('click', () => { $('previewPanel').hidden = true })
+$('resultsClose').addEventListener('click', () => { $('resultsPanel').hidden = true })
 $('refreshLog').addEventListener('click', refreshLog)
 $('refreshPositions').addEventListener('click', () => refreshPositions())
 $('autoPositions').addEventListener('change', () => { if ($('autoPositions').checked) refreshPositions() })
